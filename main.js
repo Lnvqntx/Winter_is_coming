@@ -16,6 +16,7 @@ let lastWindowSnapshot;
 let windowSnowEnabled = config.windowSnowEnabled;
 let geometry;
 let snowEnabled = true;
+let treeEnabled = config.treeEnabled;
 let rendererReady = false;
 
 function send(channel, value) {
@@ -115,16 +116,22 @@ function updateWindowPolling() {
   }
 }
 
+function updateDisplayPolling() {
+  clearInterval(displayTimer);
+  updateDisplay();
+  if (snowEnabled || treeEnabled) {
+    displayTimer = setInterval(updateDisplay, config.displayCheckMs);
+  }
+}
+
 function setSnowEnabled(enabled) {
   snowEnabled = enabled;
   clearInterval(cursorTimer);
-  clearInterval(displayTimer);
+  updateDisplayPolling();
   send('snow:enabled', enabled);
   if (enabled) {
-    updateDisplay();
     pollCursor();
     cursorTimer = setInterval(pollCursor, 1000 / config.cursorHz);
-    displayTimer = setInterval(updateDisplay, config.displayCheckMs);
   }
   updateWindowPolling();
 }
@@ -135,7 +142,7 @@ function createTray() {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('Winter_is_coming');
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const menu = Menu.buildFromTemplate([
     { label: 'Toggle snow', type: 'checkbox', checked: snowEnabled, click: (item) => setSnowEnabled(item.checked) },
     {
       label: 'Snow on windows', type: 'checkbox', checked: windowSnowEnabled,
@@ -144,10 +151,24 @@ function createTray() {
         updateWindowPolling();
       },
     },
+    {
+      label: 'Show tree', type: 'checkbox', checked: treeEnabled,
+      click: (item) => {
+        treeEnabled = item.checked;
+        menu.getMenuItemById('replay-tree').enabled = treeEnabled;
+        updateDisplayPolling();
+        send('tree:enabled', treeEnabled);
+      },
+    },
+    {
+      id: 'replay-tree', label: 'Replay tree intro', enabled: treeEnabled,
+      click: () => send('tree:replay'),
+    },
     { label: 'Clear snow', click: () => send('snow:clear') },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
-  ]));
+  ]);
+  tray.setContextMenu(menu);
 }
 
 app.whenReady().then(() => {
@@ -184,6 +205,7 @@ app.whenReady().then(() => {
     lastWindowSnapshot = undefined;
     send('snow:config', config);
     setSnowEnabled(snowEnabled);
+    send('tree:enabled', treeEnabled);
     overlay.showInactive();
   });
 

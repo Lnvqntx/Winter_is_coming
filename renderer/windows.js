@@ -104,17 +104,21 @@ function isExposed(pile, x) {
   return !pile.spans || pile.spans.some(([left, right]) => x >= left && x < right);
 }
 
-function windowLanding(x, oldBottom, bottom) {
+function pileLanding(x, oldBottom, bottom) {
   let landing;
   let earliest = Infinity;
   // Iterate in front-to-back order so the foreground wins ties.
-  for (const pile of windowPiles) {
-    if (pile.ground < 0 || oldBottom > pile.ground || bottom < pile.ground - config.windowPileMaxHeight ||
+  for (let i = 0; i < windowPiles.length + treePiles.length; i++) {
+    const windowPile = i < windowPiles.length;
+    const pile = windowPile ? windowPiles[i] : treePiles[i - windowPiles.length];
+    const maxHeight = pile.maxHeight ?? config.windowPileMaxHeight;
+    if (pile.ground < 0 || oldBottom > pile.ground || bottom < pile.ground - maxHeight ||
         x < pile.left || x >= pile.right) continue;
     const column = Math.floor((x - pile.left) / config.pileColumnWidth);
     const top = pile.ground - (pile.columns[column] ?? 0);
     const hit = oldBottom <= top ? top : pile.ground;
-    if (bottom >= hit && hit < earliest && isExposed(pile, x)) {
+    if (bottom >= hit && hit < earliest && isExposed(pile, x) &&
+        (!windowPile || !treeContains(x, pile.ground))) {
       earliest = hit;
       landing = pile;
     }
