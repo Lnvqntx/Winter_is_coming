@@ -1,6 +1,6 @@
 # Winter_is_coming
 
-Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects above the Dock. Use the menu-bar snowflake to toggle, clear, or quit.
+Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects on window tops and above the Dock. Use the menu-bar snowflake to toggle, clear, or quit.
 
 ## Install on an Intel Mac with macOS Monterey 12.7.6
 
@@ -25,6 +25,14 @@ Electron is pinned to **39.8.10**. Its versioned documentation lists macOS 12 as
 5. From the snowflake menu, choose **Toggle snow**. The picture should disappear and the animation and cursor polling should stop. Toggle it back on to resume. **Clear snow** immediately removes the current flakes and accumulation. Fresh flakes start falling again while enabled. **Quit** closes the overlay and removes its menu icon.
 6. Switch Spaces and try a full-screen app. Check that the overlay remains visible and click-through. For a performance check, compare Activity Monitor with snow enabled and disabled.
 
+## Test Milestone 2 on Monterey
+
+1. Open Terminal and Chrome in the same Space. Leave part of Terminal's top edge visible behind Chrome. Keep the pointer away from both title bars for a minute or two. Snow should collect on exposed edges, with a thinner layer than the ground pile. The covered section should have no visible pile, and airborne flakes should still be visible over both apps.
+2. Drag a window by its title bar. The pile should follow with up to about one polling interval of lag (400 ms by default). Sweep the pointer over the pile to scatter it, then resize the window from the right and check that snow beyond the shortened edge falls.
+3. Let a pile build up and close or minimize the window. Some of its snow should fall onto the next exposed window or down to the ground.
+4. Switch to another Space. After the next snapshot, piles should follow the windows visible in that Space. Try an empty Space and look for ground and Dock snow.
+5. In the snowflake menu, uncheck **Snow on windows**. Window piles should disappear while ground snow continues. Recheck it to resume accumulation. **Clear snow** clears both kinds of pile.
+
 ## Configuration
 
 Edit `config.js`, then quit and restart the app.
@@ -32,6 +40,9 @@ Edit `config.js`, then quit and restart the app.
 | Settings | What they control |
 | --- | --- |
 | `fps`, `cursorHz`, `displayCheckMs`, `maxPixelRatio` | Draw rate (capped at 30 FPS), pointer and display polling, and canvas resolution |
+| `windowSnowEnabled` | Initial **Snow on windows** setting |
+| `windowPollMs`, `windowPollTimeoutMs`, `windowMinWidth`, `windowMinHeight` | macOS window polling interval, timeout, and minimum app-window size in points |
+| `windowPileMaxHeight`, `windowReleaseLimit` | Maximum window pile height and number of flakes released per changed window snapshot |
 | `flakeLimit`, `spawnPerSecond`, `radius`, `fallSpeed`, `opacity` | Particle count, spawn rate, and per-flake variation |
 | `windSpeed`, `windPeriodSeconds`, `flutterSpeed` | Slow wind changes and individual flake drift |
 | `pileColumnWidth`, `pileMaxHeight`, `pileDeposit`, `pileSpreadColumns`, `meltPerSecond` | Ground resolution, mound height, settling, and melting |
@@ -39,7 +50,8 @@ Edit `config.js`, then quit and restart the app.
 
 ## Troubleshooting
 
-- Screen Recording and Accessibility permissions are unnecessary. The app polls the cursor and reads the display work area through Electron.
+- Screen Recording and Accessibility permissions are unnecessary. The app reads window geometry through Quartz and accepts missing window titles. [Apple’s explanation of window metadata permissions](https://developer.apple.com/videos/play/wwdc2019/701/?time=930)
+- If window piles never appear, make sure **Snow on windows** is checked and the app window is visible on the primary display. From the project folder, run `/usr/bin/osascript -l JavaScript window-list.jxa.js` to check whether macOS returns any window bounds. If the query fails or returns no windows, ground and Dock snow keep running.
 - If `npm` or `node` is missing, reopen Terminal after installing Node 20. Run the commands from the extracted folder containing `package.json`.
 - If installation runs out of space or the download is interrupted, free some disk space, then rerun `npm install` before starting.
 - If you need to stop the app from Terminal, press **Control-C** in the window where you ran `npm start`.
