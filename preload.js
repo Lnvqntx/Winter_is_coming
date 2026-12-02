@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('winter', {
   onDesktopWindows: (callback) => receive('desktop:windows', callback),
   onTreeRotation: (callback) => receive('tree:rotation', callback),
   setTreeBounds: (bounds) => ipcRenderer.send('tree:bounds', bounds),
-  onTreeReplay: (callback) => receive('tree:replay', callback),
+  onReplayIntro: (callback) => receive('decorations:replay', callback),
+  onLightsEnabled: (callback) => receive('lights:enabled', callback),
+  onLightMode: (callback) => receive('lights:mode', callback),
   onClear: (callback) => receive('snow:clear', callback),
 });

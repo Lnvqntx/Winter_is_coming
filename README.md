@@ -1,6 +1,6 @@
 # Winter_is_coming
 
-Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects on window tops and above the Dock. A glowing 3D glyph tree animates in on the left and stays behind app windows. Use the menu-bar snowflake to control snow, show or replay the tree, or quit.
+Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects on window tops and above the Dock. A glowing 3D glyph tree animates in on the left and stays behind app windows, along with a string of lights under the menu bar. Use the menu-bar snowflake to control snow, show or replay the tree, or quit.
 
 ## Install on an Intel Mac with macOS Monterey 12.7.6
 
@@ -41,12 +41,19 @@ Electron is pinned to **39.8.10**. Its versioned documentation lists macOS 12 as
 
 ## Test the 3D tree on Monterey
 
-1. Start the app. Watch the glyphs rain into place over about four seconds, followed by the garlands, baubles, fairy lights, and a gold star. The tree should then rotate slowly. Try **Tree rotation**, **Show tree**, and **Replay tree intro** from the menu-bar snowflake.
+1. Start the app. Watch the glyphs rain into place over about four seconds, followed by the garlands, baubles, fairy lights, and a gold star. The tree should then rotate slowly. Try **Tree rotation**, **Show tree**, and **Replay intro** from the menu-bar snowflake.
 2. Move Chrome over the tree. The covered regions should disappear while snow still falls over Chrome. Overlap a second app, then drag both away and check that the tree is revealed without showing through the overlap.
 3. Enter macOS full screen using Chrome’s green window button. The tree should be hidden while snow continues. Leave full screen and check that the tree returns. Turn off **Snow on windows** or **Toggle snow** and repeat the drag to check that tree masking works independently.
 4. Open Activity Monitor and compare CPU use with the tree exposed, covered, and toggled off. The tree caches glyphs and glow sprites, refreshes its own canvas at up to 20 FPS by default, saves work when fully covered, and reduces density and refresh rate if rendering repeatedly exceeds its time budget. The overlay stays capped at 30 FPS.
 
 Window masking uses the same local Quartz metadata poll as window snow. It checks every 400 ms normally and every 175 ms while an app window overlaps the tree. Visibility updates after the next successful poll. If window metadata is unavailable, the tree stays hidden and ground snow can still run.
+
+## Test the top lights on Monterey
+
+1. Start the app and watch the bulbs switch on from left to right. Check that the wire sags in swags just below the menu bar and that the light spill stays out of the bar.
+2. Try **Show lights** and **Light mode → Twinkle**, **Chase**, and **Sparkle**. Select **Auto** and wait about 25 seconds for the next pattern. Choose **Replay intro** to replay both enabled decorations.
+3. Drag Chrome over part of the string. Covered bulbs and their glow should disappear while snow still falls over Chrome. Enter macOS full screen and switch Spaces. The lights should hide in full screen and stay anchored to the top of the primary display when you return.
+4. Turn off snow and the tree, leaving only the lights. Then switch off the lights and compare CPU use in Activity Monitor. The wire and bulb sprites are cached, and the lights layer refreshes at up to 15 FPS by default.
 
 ## Configuration
 
@@ -68,6 +75,11 @@ Edit `config.js`, then quit and restart the app.
 | `treeFps`, `treeMinFps`, `treeMinGlyphCount`, `treeFrameBudgetMs` | Tree layer refresh rate and adaptive rendering budget |
 | `treeWindowPollMs` | Window poll interval while the tree is covered or partly covered (default 175 ms) |
 | `treeBranchSnow`, `treeBranchPileMaxHeight` | Optional branch-tip accumulation (off by default) and its height cap in pixels (default 5) |
+| `lightsEnabled`, `lightMode` | Initial visibility and mode (`auto`, `twinkle`, `chase`, or `sparkle`) |
+| `lightsTopOffset`, `lightsSwags`, `lightsSag` | Wire offset from the display top (30 px by default, clamped below the menu bar), swag count, and sag depth |
+| `lightsBulbCount`, `lightsBulbSpacing`, `lightsBulbSize`, `lightsColors` | Bulb layout and palette. Set the count to 0 to use spacing |
+| `lightsFps`, `lightsModeSeconds`, `lightsChaseSeconds`, `lightsIntroSeconds` | Lights refresh cap, Auto cycle interval, chase travel time, and startup length |
+| `lightsSway`, `lightsSpill` | Gentle motion in pixels and the opacity of the coloured light spill |
 | `flakeLimit`, `spawnPerSecond`, `radius`, `fallSpeed`, `opacity` | Particle count, spawn rate, and per-flake variation |
 | `windSpeed`, `windPeriodSeconds`, `flutterSpeed` | Slow wind changes and individual flake drift |
 | `pileColumnWidth`, `pileMaxHeight`, `pileDeposit`, `pileSpreadColumns`, `meltPerSecond` | Ground resolution, mound height, settling, and melting |
