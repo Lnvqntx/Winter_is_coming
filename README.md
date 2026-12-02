@@ -1,6 +1,6 @@
 # Winter_is_coming
 
-Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects on window tops and above the Dock. Use the menu-bar snowflake to toggle, clear, or quit.
+Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects on window tops and above the Dock. A Christmas tree made of dollar signs animates in on the left. Use the menu-bar snowflake to control snow, show or replay the tree, or quit.
 
 ## Install on an Intel Mac with macOS Monterey 12.7.6
 
@@ -39,6 +39,13 @@ Electron is pinned to **39.8.10**. Its versioned documentation lists macOS 12 as
 2. Restore and shrink Chrome. Move it down until there is at least 40 px of open space above it, then wait for a thin pile. Move another window in front so it leaves less than 40 px of space above part of Chrome's edge. Only the remaining exposed segments should collect snow.
 3. Maximize Chrome again with a pile visible. The old pile should break into falling flakes. Use the green button to enter macOS full screen and check for ground snow without a window pile. With a left or right Dock, check that flakes stay out of the reserved Dock strip.
 
+## Test Milestone 3 on Monterey
+
+1. Start the app. Watch the green dollar signs fall into four tiers with a short brown trunk. The intro should take about 3.6 seconds, ending with a gold star and a soft pulse. Look for gently twinkling `h` ornaments once the tree settles.
+2. Click and drag in Finder beneath the tree. The underlying app should receive clicks. Move the Dock between bottom, left, and right in **System Preferences → Dock & Menu Bar** and check that the tree stays inside the usable area.
+3. Use **Show tree** to hide and show it, and **Replay tree intro** to start the fall again. Turn off **Toggle snow** to see the tree on its own. **Clear snow** clears snow without restarting the tree.
+4. Check that snow passes through the tree and that window snow stays outside its silhouette. To try light accumulation at the branch tips, set `treeBranchSnow` to `true`, restart, and let snow fall for a minute or two.
+
 ## Configuration
 
 Edit `config.js`, then quit and restart the app.
@@ -51,6 +58,9 @@ Edit `config.js`, then quit and restart the app.
 | `windowSnowMinTopGap` | Free space required above a window edge, in logical pixels (default 40) |
 | `windowSnowMaximizedRatio` | Fraction of both work-area dimensions a window must cover before window snow is suppressed (default 0.9) |
 | `windowPileMaxHeight`, `windowReleaseLimit` | Maximum window pile height and number of flakes released per changed window snapshot |
+| `treeEnabled`, `treeX`, `treeHeightRatio`, `treeBottomGap` | Initial **Show tree** setting, offset from the usable area's left edge, fraction of screen height (default 0.6), and gap above the ground pile or Dock |
+| `treeIntroSeconds`, `treeIdleFps` | Intro duration (default 3.6 seconds) and ornament refresh rate (default 12 FPS) |
+| `treeBranchSnow`, `treeBranchPileMaxHeight` | Optional branch-tip accumulation (off by default) and its height cap in pixels (default 5) |
 | `flakeLimit`, `spawnPerSecond`, `radius`, `fallSpeed`, `opacity` | Particle count, spawn rate, and per-flake variation |
 | `windSpeed`, `windPeriodSeconds`, `flutterSpeed` | Slow wind changes and individual flake drift |
 | `pileColumnWidth`, `pileMaxHeight`, `pileDeposit`, `pileSpreadColumns`, `meltPerSecond` | Ground resolution, mound height, settling, and melting |

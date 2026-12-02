@@ -12,5 +12,7 @@ contextBridge.exposeInMainWorld('winter', {
   onWindows: (callback) => receive('snow:windows', callback),
   onCursor: (callback) => receive('snow:cursor', callback),
   onEnabled: (callback) => receive('snow:enabled', callback),
+  onTreeEnabled: (callback) => receive('tree:enabled', callback),
+  onTreeReplay: (callback) => receive('tree:replay', callback),
   onClear: (callback) => receive('snow:clear', callback),
 });

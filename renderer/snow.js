@@ -43,6 +43,7 @@ function setSurface(next) {
   }
   surface = { ...next, count, columns, hasSnow: columns.some((depth) => depth > 0) };
   if (windowEntries) setWindows(windowEntries);
+  layoutTree();
   scheduleFrame(true);
 }
 
@@ -60,7 +61,7 @@ function addFlake(x, y, vx = 0, vy = 0) {
 function deposit(pile, x, radius) {
   const { pileColumnWidth, pileSpreadColumns: spread } = config;
   const column = Math.floor((x - pile.left) / pileColumnWidth);
-  const maxHeight = pile.spans ? config.windowPileMaxHeight : config.pileMaxHeight;
+  const maxHeight = pile.maxHeight ?? (pile.spans ? config.windowPileMaxHeight : config.pileMaxHeight);
   if (pile.columns.length < pile.count) {
     // Grow on demand in chunks so resizing doesn't allocate a new array every poll.
     const columns = new Float32Array(Math.max(pile.count, pile.columns.length * 2));
@@ -71,7 +72,7 @@ function deposit(pile, x, radius) {
     const index = column + offset;
     if (index < 0 || index >= pile.count) continue;
     const center = Math.min(pile.right - 0.001, pile.left + (index + 0.5) * pileColumnWidth);
-    if (offset !== 0 && !isExposed(pile, center)) continue;
+    if (offset !== 0 && (!isExposed(pile, center) || (pile.spans && treeContains(center, pile.ground)))) continue;
     const weight = 1 - Math.abs(offset) / (spread + 1);
     const depth = config.pileDeposit * weight * radius / config.radius[1] / (spread + 1);
     pile.columns[index] = Math.min(maxHeight, pile.columns[index] + depth);
@@ -112,6 +113,7 @@ function updatePiles(dt) {
   const scatter = { removed: 0 };
   meltAndCarve(surface, dt, scatter);
   for (const pile of windowsById.values()) meltAndCarve(pile, dt, scatter);
+  for (const pile of treePiles) meltAndCarve(pile, dt, scatter);
 
   if (scatter.removed > 0) {
     scatterBudget += config.scatterPerSecond * dt;
@@ -159,9 +161,9 @@ function updateFlakes(dt) {
     const groundContact = oldBottom <= top ? top : surface.ground;
     const groundHit = flake.x >= surface.left && flake.x < surface.right &&
       oldBottom <= surface.ground && bottom >= groundContact;
-    const windowHit = bottom > oldBottom &&
-      windowLanding(flake.x, oldBottom, groundHit ? groundContact : bottom);
-    const landed = windowHit || (groundHit && surface);
+    const pileHit = bottom > oldBottom &&
+      pileLanding(flake.x, oldBottom, groundHit ? groundContact : bottom);
+    const landed = pileHit || (groundHit && surface);
     if (landed) deposit(landed, flake.x, flake.radius);
     if (landed || flake.y > height + margin) {
       flakes[i] = flakes[flakes.length - 1];
@@ -204,8 +206,15 @@ function drawPile(pile) {
   if (!pile.hasSnow) return;
   context.beginPath();
   if (pile.spans) {
+    const half = treeHalfWidth(pile.ground);
     for (const [left, right] of pile.spans) {
-      if (left < width && right > 0) drawSpan(pile, Math.max(0, left), Math.min(width, right));
+      if (half > 0) {
+        const center = tree.x + tree.center;
+        if (left < center - half) drawSpan(pile, left, Math.min(right, center - half));
+        if (right > center + half) drawSpan(pile, Math.max(left, center + half), right);
+      } else {
+        drawSpan(pile, left, right);
+      }
     }
   } else {
     drawSpan(pile, pile.left, pile.right);
@@ -213,43 +222,57 @@ function drawPile(pile) {
   context.fill();
 }
 
-function draw() {
+function draw(dt) {
   context.clearRect(0, 0, width, height);
   context.save();
   context.beginPath();
   context.rect(surface.left, surface.top, surface.right - surface.left, height - surface.top);
   context.clip();
   context.fillStyle = 'rgba(237, 247, 255, 0.87)';
-  drawPile(surface);
-  for (let i = windowPiles.length - 1; i >= 0; i--) drawPile(windowPiles[i]);
-  context.fillStyle = '#f4faff';
-  for (const flake of flakes) {
-    context.globalAlpha = flake.opacity;
-    context.beginPath();
-    context.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
-    context.fill();
+  if (enabled) {
+    drawPile(surface);
+    for (let i = windowPiles.length - 1; i >= 0; i--) drawPile(windowPiles[i]);
+  }
+  drawTree(dt);
+  if (enabled) {
+    context.fillStyle = 'rgba(237, 247, 255, 0.87)';
+    for (const pile of treePiles) drawPile(pile);
+    context.fillStyle = '#f4faff';
+    for (const flake of flakes) {
+      context.globalAlpha = flake.opacity;
+      context.beginPath();
+      context.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
+      context.fill();
+    }
   }
   context.restore();
 }
 
+function snowAnimating() {
+  return enabled && (config.spawnPerSecond > 0 || flakes.length || surface.hasSnow ||
+    windowPiles.some((pile) => pile.hasSnow) || treePiles.some((pile) => pile.hasSnow));
+}
+
 function scheduleFrame(redraw = false) {
-  if (frameId === null && enabled && surface &&
-      (redraw || config.spawnPerSecond > 0 || flakes.length || surface.hasSnow ||
-       windowPiles.some((pile) => pile.hasSnow))) {
+  if (frameId === null && surface && (redraw || tree || snowAnimating())) {
     frameId = requestAnimationFrame(frame);
   }
 }
 
 function frame(now) {
   frameId = null;
-  const interval = 1000 / Math.min(config.fps, 30);
+  const fps = snowAnimating() || treeAnimating() || !tree ? config.fps : config.treeIdleFps;
+  const interval = 1000 / Math.min(fps, 30);
   if (nextFrame === undefined || now >= nextFrame) {
     const dt = lastFrame === undefined ? interval / 1000 : Math.min(now - lastFrame, interval * 1.5) / 1000;
     nextFrame = nextFrame === undefined ? now + interval : Math.max(nextFrame + interval, now + interval / 2);
     lastFrame = now;
-    updatePiles(dt);
-    updateFlakes(dt);
-    draw();
+    positionTree();
+    if (enabled) {
+      updatePiles(dt);
+      updateFlakes(dt);
+    }
+    draw(dt);
   } else {
     scheduleFrame(true);
   }
@@ -271,29 +294,30 @@ window.winter.onCursor((value) => {
 });
 window.winter.onEnabled((value) => {
   enabled = value;
-  if (enabled) {
-    scheduleFrame();
-  } else {
-    if (frameId !== null) cancelAnimationFrame(frameId);
-    frameId = null;
-    lastFrame = undefined;
-    nextFrame = undefined;
-    cursor = null;
-    context.clearRect(0, 0, width, height);
-  }
+  if (!enabled) cursor = null;
+  scheduleFrame(true);
 });
+window.winter.onTreeEnabled((value) => {
+  treeEnabled = value;
+  layoutTree();
+  scheduleFrame(true);
+});
+window.winter.onTreeReplay(replayTree);
 window.winter.onClear(() => {
   flakes.length = 0;
-  for (const pile of [surface, ...windowsById.values()]) {
+  for (const pile of [surface, ...windowsById.values(), ...treePiles]) {
     if (!pile) continue;
     pile.columns.fill(0);
     pile.hasSnow = false;
   }
   spawnBudget = 0;
   scatterBudget = 1;
-  context.clearRect(0, 0, width, height);
+  scheduleFrame(true);
 });
 window.addEventListener('resize', () => {
-  if (config) resizeCanvas();
-  scheduleFrame();
+  if (config) {
+    resizeCanvas();
+    layoutTree();
+  }
+  scheduleFrame(true);
 });
