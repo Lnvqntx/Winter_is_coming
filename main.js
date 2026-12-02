@@ -1,5 +1,6 @@
 'use strict';
 
+const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, nativeImage, powerMonitor, screen, Tray } = require('electron');
 const config = require('./config');
@@ -8,6 +9,11 @@ let overlay;
 let tray;
 let cursorTimer;
 let displayTimer;
+let windowTimer;
+let windowProcess;
+let windowGeneration = 0;
+let lastWindowSnapshot;
+let windowSnowEnabled = config.windowSnowEnabled;
 let geometry;
 let snowEnabled = true;
 let rendererReady = false;
@@ -32,6 +38,8 @@ function updateDisplay() {
 
   if (!equalBounds(geometry?.bounds, bounds)) {
     overlay.setBounds(bounds);
+    windowGeneration++;
+    publishWindows(null);
   }
   if (!geometry || !equalBounds(geometry.bounds, bounds) ||
       next.left !== geometry.left || next.right !== geometry.right || next.ground !== geometry.ground) {
@@ -48,6 +56,63 @@ function pollCursor() {
   send('snow:cursor', x >= 0 && x < bounds.width && y >= 0 && y < bounds.height ? { x, y } : null);
 }
 
+function publishWindows(windows) {
+  const snapshot = JSON.stringify(windows);
+  if (snapshot !== lastWindowSnapshot) {
+    lastWindowSnapshot = snapshot;
+    send('snow:windows', windows);
+  }
+}
+
+function readWindows(stdout) {
+  const windows = JSON.parse(stdout);
+  const { bounds } = geometry;
+  // CG and Electron use top-left global coordinates in points on macOS.
+  return windows.filter(({ id, pid, owner, x, y, w, h, layer, z }) =>
+    [id, pid, x, y, w, h, layer, z].every(Number.isFinite) &&
+    pid !== process.pid && owner && owner !== 'Window Server' && owner !== 'SystemUIServer' &&
+    owner !== 'Control Center' && owner !== 'Dock' && layer === 0 &&
+    w >= config.windowMinWidth && h >= config.windowMinHeight &&
+    x < bounds.x + bounds.width && x + w > bounds.x &&
+    y < bounds.y + bounds.height && y + h > bounds.y
+  ).sort((a, b) => a.z - b.z).map(({ pid, x, y, ...entry }) => ({
+    ...entry,
+    x: x - bounds.x,
+    y: y - bounds.y,
+  }));
+}
+
+function pollWindows() {
+  if (windowProcess) return;
+  const generation = windowGeneration;
+  windowProcess = execFile('/usr/bin/osascript', [
+    '-l', 'JavaScript', path.join(__dirname, 'window-list.jxa.js'),
+  ], { timeout: config.windowPollTimeoutMs, killSignal: 'SIGKILL' }, (error, stdout) => {
+    windowProcess = undefined;
+    if (generation !== windowGeneration) return;
+    let windows = null;
+    if (!error && stdout.trim()) {
+      try {
+        windows = readWindows(stdout);
+      } catch {
+        // A missing or malformed snapshot leaves ground snow active.
+      }
+    }
+    publishWindows(windows);
+  });
+}
+
+function updateWindowPolling() {
+  clearInterval(windowTimer);
+  windowGeneration++;
+  if (rendererReady && snowEnabled && windowSnowEnabled && process.platform === 'darwin') {
+    pollWindows();
+    windowTimer = setInterval(pollWindows, config.windowPollMs);
+  } else {
+    publishWindows(null);
+  }
+}
+
 function setSnowEnabled(enabled) {
   snowEnabled = enabled;
   clearInterval(cursorTimer);
@@ -59,6 +124,7 @@ function setSnowEnabled(enabled) {
     cursorTimer = setInterval(pollCursor, 1000 / config.cursorHz);
     displayTimer = setInterval(updateDisplay, config.displayCheckMs);
   }
+  updateWindowPolling();
 }
 
 function createTray() {
@@ -69,6 +135,13 @@ function createTray() {
   tray.setToolTip('Winter_is_coming');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Toggle snow', type: 'checkbox', checked: snowEnabled, click: (item) => setSnowEnabled(item.checked) },
+    {
+      label: 'Snow on windows', type: 'checkbox', checked: windowSnowEnabled,
+      click: (item) => {
+        windowSnowEnabled = item.checked;
+        updateWindowPolling();
+      },
+    },
     { label: 'Clear snow', click: () => send('snow:clear') },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
@@ -106,6 +179,7 @@ app.whenReady().then(() => {
   overlay.webContents.on('did-finish-load', () => {
     rendererReady = true;
     geometry = undefined;
+    lastWindowSnapshot = undefined;
     send('snow:config', config);
     setSnowEnabled(snowEnabled);
     overlay.showInactive();
@@ -120,6 +194,7 @@ app.whenReady().then(() => {
     if (rendererReady && snowEnabled) {
       updateDisplay();
       pollCursor();
+      updateWindowPolling();
     }
   });
 
@@ -134,5 +209,7 @@ app.on('before-quit', () => {
   rendererReady = false;
   clearInterval(cursorTimer);
   clearInterval(displayTimer);
+  updateWindowPolling();
+  windowProcess?.kill('SIGKILL');
 });
 app.on('window-all-closed', () => app.quit());
