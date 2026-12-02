@@ -156,9 +156,14 @@ function paintLightSocket(ctx, bulb, size) {
 
 function layoutLights() {
   const previous = lights;
+  if (previous) {
+    for (const layer of [previous.wire, previous.frame, previous.glow]) layer.image.width = 0;
+  }
   lights = undefined;
   if (!lightsEnabled || !surface || width <= 0) return;
-  const { left, right, top } = surface;
+  const { left, top } = surface;
+  const usable = surface.right - left;
+  const right = surface.right - Math.max(0, Math.min(config.lightsRightMargin, usable * 0.25));
   const w = right - left;
   if (w <= 0) return;
   const size = Math.max(1, config.lightsBulbSize);
@@ -166,7 +171,7 @@ function layoutLights() {
   const offset = Math.max(top + 6 + sway, config.lightsTopOffset) - top;
   const sag = Math.max(0, config.lightsSag) * w / 1440;
   const h = Math.ceil(offset + sag * 1.18 + size * 4.85 + sway + 4);
-  const scale = Math.min(window.devicePixelRatio, config.maxPixelRatio);
+  const scale = canvasScale();
   const wire = treeCanvas(w, h, scale);
   const frame = treeCanvas(w, h, scale);
   // Bloom is soft by design, so blend it at a lower pixel density.
@@ -195,14 +200,14 @@ function layoutLights() {
       socketX: x - Math.sin(tilt) * drop, socketY: y + Math.cos(tilt) * drop,
     };
   });
-  if (config.fairyLayer) paintFairyStrand(wire.ctx, swags, span, offset, sag);
+  if (quality?.fairy ?? config.fairyLayer) paintFairyStrand(wire.ctx, swags, span, offset, sag);
   paintLightCable(wire.ctx, profiles, span, offset);
   for (const bulb of bulbs) paintLightSocket(wire.ctx, bulb, size);
   lights = {
     width: w, height: h, left, top, wire, frame, glow, bulbs, shape, size,
     sparkle: makeLightSpark(size, scale),
     bounds: { left, top, right, bottom: Math.min(height, top + h) },
-    time: previous?.time ?? 0, nextPaint: 0, lastPaint: previous?.time ?? 0,
+    time: previous?.time ?? 0, nextPaint: 0, lastPaint: previous?.time ?? 0, staticPainted: false,
   };
   refreshLightsMask();
 }
@@ -213,7 +218,7 @@ function refreshLightsMask() {
 }
 
 function replayLights() {
-  if (!lights) return;
+  if (!lights || quality?.staticLights) return;
   lights.time = 0;
   lights.nextPaint = 0;
   lights.lastPaint = 0;
@@ -253,7 +258,8 @@ function drawLightSprite(ctx, sprite, x, y) {
 function renderLights() {
   const { frame, wire, glow, time, bulbs, size, sparkle } = lights;
   const { ctx } = frame;
-  const sway = Math.sin(time * 0.72) * config.lightsSway;
+  const still = quality?.staticLights;
+  const sway = still ? 0 : Math.sin(time * 0.72) * config.lightsSway;
   const duration = Math.max(1, config.lightsModeSeconds);
   const modeIndex = Math.floor(time / duration) % automaticLightModes.length;
   const mode = lightMode === 'auto' ? automaticLightModes[modeIndex] : lightMode;
@@ -270,8 +276,8 @@ function renderLights() {
     const on = easeLight((time / intro - bulb.fraction * 0.85) / 0.15);
     const pattern = bulbPattern(mode, time, bulb, i);
     const target = on * (blend ? pattern * (1 - blend) + bulbPattern(next, time, bulb, i) * blend : pattern);
-    bulb.power += (target - bulb.power) * response;
-    bulb.angle = bulb.tilt + Math.sin(time * (0.81 + i % 5 * 0.09) + i * 1.77) * config.lightsSway * 0.17;
+    bulb.power = still ? 0.7 : bulb.power + (target - bulb.power) * response;
+    bulb.angle = still ? bulb.tilt : bulb.tilt + Math.sin(time * (0.81 + i % 5 * 0.09) + i * 1.77) * config.lightsSway * 0.17;
     bulb.drawX = bulb.socketX - Math.sin(bulb.angle) * size * 0.79;
     bulb.drawY = bulb.socketY + sway + Math.cos(bulb.angle) * size * 0.79;
   }
@@ -313,7 +319,7 @@ function renderLights() {
   ctx.globalCompositeOperation = 'lighter';
   const cycle = Math.floor(time / 1.65);
   const phase = time / 1.65 - cycle;
-  for (let i = 0; i < 2 && phase < 0.35; i++) {
+  for (let i = 0; i < 2 && !still && phase < 0.35; i++) {
     const bulb = bulbs[Math.floor(lightNoise(cycle * 2 + i + 1) * bulbs.length)];
     ctx.globalAlpha = bulb.power * Math.sin(phase / 0.35 * Math.PI) ** 3;
     drawLightSprite(ctx, sparkle, bulb.drawX - size * 0.25, bulb.drawY - size * 0.28);
@@ -322,11 +328,16 @@ function renderLights() {
   ctx.globalAlpha = 1;
 }
 
+function lightsAnimating() {
+  return lights?.mask && (!quality?.staticLights || !lights.staticPainted);
+}
+
 function drawLights(dt) {
   if (!lights?.mask) return;
-  lights.time += dt;
-  if (lights.time + 0.0001 >= lights.nextPaint) {
+  if (!quality?.staticLights) lights.time += dt;
+  if (quality?.staticLights ? !lights.staticPainted : lights.time + 0.0001 >= lights.nextPaint) {
     renderLights();
+    lights.staticPainted = true;
     lights.nextPaint = Math.max(lights.nextPaint + 1 / config.lightsFps, lights.time);
   }
   context.save();

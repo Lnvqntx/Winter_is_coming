@@ -7,6 +7,8 @@ function receive(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('winter', {
+  onQuality: (callback) => receive('runtime:quality', callback),
+  onPaused: (callback) => receive('runtime:paused', callback),
   onConfig: (callback) => receive('snow:config', callback),
   onSurface: (callback) => receive('snow:surface', callback),
   onWindows: (callback) => receive('snow:windows', callback),

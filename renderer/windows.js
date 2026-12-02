@@ -67,7 +67,7 @@ function setWindows(entries) {
   const frontWindows = [];
   const { top, left, right, ground } = surface;
   const maximizedRatio = Math.min(1, config.windowSnowMaximizedRatio);
-  let budget = Math.min(config.windowReleaseLimit, config.flakeLimit - flakes.length);
+  let budget = Math.min(config.windowReleaseLimit, flakeLimit() - flakes.length);
   for (const entry of entries) {
     const visibleWidth = Math.min(right, entry.x + entry.w) - Math.max(left, entry.x);
     const visibleHeight = Math.min(ground, entry.y + entry.h) - Math.max(top, entry.y);
