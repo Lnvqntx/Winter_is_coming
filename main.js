@@ -326,12 +326,35 @@ function revealOverlay() {
   applyRuntime();
 }
 
+function loadTrayIcon() {
+  const iconPath = path.join(__dirname, 'assets', 'iconTemplate.png');
+  try {
+    const icon = nativeImage.createFromPath(iconPath);
+    if (icon.isEmpty()) throw new Error('missing or unreadable image');
+    const scales = icon.getScaleFactors();
+    if (!scales.length) throw new Error('no image representations');
+    for (const scale of scales) {
+      const { width, height } = icon.getSize(scale);
+      if (width <= 0 || height <= 0) throw new Error(`zero-size image at ${scale}x`);
+      // Electron returns premultiplied 32-bit pixels with alpha in the fourth byte on macOS.
+      const bitmap = icon.toBitmap({ scaleFactor: scale });
+      if (!bitmap.some((byte, index) => index % 4 === 3 && byte !== 0)) {
+        throw new Error(`fully transparent image at ${scale}x`);
+      }
+    }
+    icon.setTemplateImage(true);
+    recordLog(`Tray: icon and title (${iconPath}).`);
+    return icon;
+  } catch (error) {
+    recordLog(`Tray: title fallback (${iconPath}: ${error.message}).`);
+    return nativeImage.createEmpty();
+  }
+}
+
 function createTray() {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><path d="M9 1v16M2 5l14 8M2 13l14-8M6 2l3 3 3-3M6 16l3-3 3 3M2 8l4-1-1-4M16 10l-4 1 1 4M5 15l1-4-4-1M13 3l-1 4 4 1" fill="none" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  const icon = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
-  icon.setTemplateImage(true);
-  tray = new Tray(icon);
-  tray.setToolTip('Winter_is_coming');
+  tray = new Tray(loadTrayIcon());
+  tray.setTitle(' ❄');
+  tray.setToolTip('Winter is coming');
   const checkbox = (label, key) => ({
     label, type: 'checkbox', checked: settings[key],
     click: (item) => { item.checked = changeSetting(key, item.checked); },

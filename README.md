@@ -154,6 +154,7 @@ For a Monterey spot check, compare Activity Monitor on battery and AC. Lock and 
 <summary>Graphics, permissions, displays, and startup</summary>
 
 - **EGL Driver message** can appear in Chromium's startup log. If the scene opens and runs normally, the message is harmless. If startup fails, inspect the log via **Open logs folder**.
+- **I don't see the menu-bar icon.** Look for the `❄` title on the primary display or exit full screen if macOS is hiding the menu bar. Check `~/Library/Logs/WinterIsComing/winter.log` for `Tray: icon and title` or `Tray: title fallback`. Keep both `assets/iconTemplate.png` and `assets/iconTemplate@2x.png` in the project. After updating files in place, restart a loaded LaunchAgent with `launchctl kickstart -k "gui/$(id -u)/com.lnvqntx.winter-is-coming"`. If it is unloaded, run `npm run autostart:install` from the project folder.
 - **Gatekeeper** can flag a downloaded runtime. Install Node and Electron from the sources above. If you trust the files and macOS blocks the app, review **System Preferences → Security & Privacy → General** for the option to open it.
 - **Permissions**. Snow and window masking use cursor position and Quartz window rectangles. Accessibility and Screen Recording permissions are unnecessary.
 - **Full screen**. The tree and lights hide by design. Falling snow remains enabled if **Snow → Show snow** is on. Check **Hide / Show everything**, battery mode, and whether the Mac is idle if the overlay disappears.
