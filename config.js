@@ -14,7 +14,6 @@ module.exports = Object.freeze({
   displaySleepPowerState: 2,
   overlayRecoveryMs: 500,
   overlayRecoveryMaxMs: 8000,
-  launchAtLogin: false,
   cursorHz: 30,
   displayCheckMs: 500,
   windowSnowEnabled: true,

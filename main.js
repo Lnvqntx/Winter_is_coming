@@ -1,14 +1,21 @@
 'use strict';
 
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, ipcMain, nativeImage, powerMonitor, screen, Tray } = require('electron');
+const { setTimeout: delay } = require('node:timers/promises');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, powerMonitor, screen, shell, Tray } = require('electron');
 const config = require('./config');
 const { qualityFor, watchPower } = require('./power');
-const { loadSettings, saveSettings, setLogin } = require('./settings');
+const { loadSettings, saveSettings } = require('./settings');
+const { agentStatus, installAutostart, uninstallAutostart, prepareLogs, rotateLog, recordLog } = require('./scripts/autostart');
 
 let overlay;
 let tray;
+let loginItem;
+let pauseItem;
+let checkingLogin = false;
+let changingLogin = false;
+let logTimer;
 let cursorTimer;
 let displayTimer;
 let windowTimer;
@@ -47,7 +54,6 @@ const defaults = {
   lights: config.lightsEnabled,
   lightMode: choices.lightMode.includes(config.lightMode) ? config.lightMode : 'auto',
   powerMode: choices.powerMode.includes(config.powerMode) ? config.powerMode : 'auto',
-  launchAtLogin: config.launchAtLogin,
 };
 
 function treeVisible() {
@@ -237,18 +243,87 @@ function applyRuntime() {
 function changeSetting(key, value) {
   const previous = settings[key];
   try {
-    if (key === 'launchAtLogin') setLogin(app, value);
     saveSettings(settingsFile, { ...settings, [key]: value });
   } catch (error) {
-    if (key === 'launchAtLogin') {
-      try { setLogin(app, previous); } catch { /* Keep the last saved preference. */ }
-    }
-    console.warn('Winter could not save the preference:', error.message);
+    recordLog(`Could not save the preference: ${error.message}`);
     return previous;
   }
   settings[key] = value;
   applyRuntime();
   return value;
+}
+
+async function refreshLoginItem() {
+  if (!loginItem || checkingLogin || changingLogin || process.platform !== 'darwin') return;
+  checkingLogin = true;
+  try {
+    const status = await agentStatus();
+    if (!changingLogin && loginItem) loginItem.checked = status.installed;
+  } finally {
+    checkingLogin = false;
+  }
+}
+
+async function runLoginCommand(install) {
+  if (process.env.WINTER_LAUNCHD !== '1' && process.ppid !== 1) {
+    return install ? installAutostart(app.getAppPath()) : uninstallAutostart();
+  }
+
+  // Unloading a launchd-owned overlay can terminate this process. Give the
+  // same CLI code its own process group so it can finish managing the job.
+  const project = app.getAppPath();
+  const helper = spawn(process.execPath, [
+    path.join(project, 'scripts', 'install-autostart.js'), install ? 'install' : 'uninstall',
+  ], {
+    cwd: project, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    detached: true, stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let message = '';
+  helper.stderr.setEncoding('utf8');
+  helper.stderr.on('data', (chunk) => { message += chunk; });
+  await new Promise((resolve, reject) => {
+    helper.once('error', reject);
+    helper.once('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(message.trim() || 'Could not change auto-start.'));
+    });
+  });
+  return agentStatus();
+}
+
+async function changeLoginItem(item) {
+  if (changingLogin) return;
+  changingLogin = true;
+  item.enabled = false;
+  try {
+    const status = await runLoginCommand(item.checked);
+    item.checked = status.installed;
+  } catch (error) {
+    recordLog(`Could not change Launch at login: ${error.message}`);
+    const status = await agentStatus();
+    item.checked = status.installed;
+    dialog.showErrorBox('Winter is coming', error.message);
+  } finally {
+    changingLogin = false;
+    item.enabled = true;
+    refreshLoginItem();
+  }
+}
+
+async function openFolder(resolveFolder) {
+  try {
+    const error = await shell.openPath(resolveFolder());
+    if (error) throw new Error(error);
+  } catch (error) {
+    dialog.showErrorBox('Winter is coming', error.message);
+  }
+}
+
+function revealOverlay() {
+  if (!settings || quitting) return;
+  manualPause = false;
+  if (pauseItem) pauseItem.checked = false;
+  applyRuntime();
 }
 
 function createTray() {
@@ -269,33 +344,44 @@ function createTray() {
     },
   }));
   function createTrayMenu() {
-    tray.setContextMenu(Menu.buildFromTemplate([
+    const menu = Menu.buildFromTemplate([
       { label: 'Snow', submenu: [checkbox('Show snow', 'snow'), checkbox('Snow on windows', 'windowSnow')] },
       { label: 'Tree', submenu: [checkbox('Show tree', 'tree'), checkbox('Tree rotation', 'rotation')] },
       { label: 'Lights', submenu: [
         checkbox('Show lights', 'lights'), { label: 'Light mode', submenu: radio(lightModes, 'lightMode') },
       ] },
       { label: 'Power mode', submenu: radio(powerModes, 'powerMode') },
-      checkbox('Launch at login', 'launchAtLogin'),
+      {
+        id: 'login', label: 'Launch at login', type: 'checkbox', checked: loginItem?.checked ?? false,
+        enabled: process.platform === 'darwin' && !changingLogin, click: changeLoginItem,
+      },
       { type: 'separator' },
       { label: 'Replay intro', click: () => send('decorations:replay') },
       { label: 'Clear snow', click: () => send('snow:clear') },
       {
-        label: 'Pause all', type: 'checkbox', checked: manualPause,
+        id: 'pause', label: 'Hide / Show everything', type: 'checkbox', checked: manualPause,
         click: (item) => {
           manualPause = item.checked;
           applyRuntime();
         },
       },
+      { label: 'Open logs folder', click: () => openFolder(prepareLogs) },
+      { label: 'Open project folder', click: () => openFolder(() => app.getAppPath()) },
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() },
-    ]));
+    ]);
+    loginItem = menu.getMenuItemById('login');
+    pauseItem = menu.getMenuItemById('pause');
+    menu.on('menu-will-show', refreshLoginItem);
+    tray.setContextMenu(menu);
+    refreshLoginItem();
   }
   createTrayMenu();
 }
 
 function recoverOverlay(window) {
   if (quitting || window !== overlay || recoveryTimer) return;
+  recordLog('Recreating the overlay after a window or graphics process failure.');
   rendererReady = false;
   stopRendering();
   clearTimeout(stableTimer);
@@ -355,16 +441,32 @@ function createOverlay() {
   window.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => recoverOverlay(window));
 }
 
+async function waitForDesktop() {
+  if (process.env.WINTER_LAUNCHD !== '1') return;
+  await delay(900);
+  for (let attempt = 0; attempt < 8 && !quitting; attempt++) {
+    try {
+      const { width, height } = screen.getPrimaryDisplay().bounds;
+      if (width > 0 && height > 0) return;
+    } catch { /* WindowServer can still be starting during login. */ }
+    await delay(500);
+  }
+}
+
 if (app.requestSingleInstanceLock()) {
-  app.whenReady().then(() => {
+  app.on('second-instance', revealOverlay);
+  app.whenReady().then(async () => {
     app.dock?.hide();
+    process.chdir(app.getAppPath());
+    recordLog(process.env.WINTER_LAUNCHD === '1' ? 'Starting from launchd.' : 'Starting manually.');
+    logTimer = setInterval(() => {
+      try { rotateLog(); } catch { /* Leave the current log available. */ }
+    }, 10000);
+    logTimer.unref();
+    await waitForDesktop();
+    if (quitting) return;
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     settings = loadSettings(settingsFile, defaults, choices);
-    if (settings.launchAtLogin) {
-      try { setLogin(app, true); } catch (error) {
-        console.warn('Winter could not restore Launch at login:', error.message);
-      }
-    }
     stopPowerWatch = watchPower(powerMonitor, config, (state) => {
       const changed = JSON.stringify(state) !== JSON.stringify(powerState);
       powerState = { ...state };
@@ -392,16 +494,20 @@ if (app.requestSingleInstanceLock()) {
     createTray();
     createOverlay();
   }).catch((error) => {
-    console.error(error);
-    app.quit();
+    recordLog(`Startup failed: ${error.stack ?? error.message}`);
+    console.error(error.message);
+    app.exit(1);
   });
 } else {
-  app.quit();
+  // A duplicate launch is successful from launchd's perspective.
+  app.exit(0);
 }
 
 app.on('before-quit', () => {
   quitting = true;
   rendererReady = false;
+  recordLog('Quitting normally.');
+  clearInterval(logTimer);
   clearTimeout(recoveryTimer);
   clearTimeout(stableTimer);
   stopPowerWatch?.();
