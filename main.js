@@ -2,7 +2,7 @@
 
 const { execFile } = require('node:child_process');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, nativeImage, powerMonitor, screen, Tray } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, nativeImage, powerMonitor, screen, Tray } = require('electron');
 const config = require('./config');
 
 let overlay;
@@ -13,6 +13,11 @@ let windowTimer;
 let windowProcess;
 let windowGeneration = 0;
 let lastWindowSnapshot;
+let lastDesktopSnapshot;
+let desktopWindows = null;
+let treeBounds;
+let windowPollRate;
+let treeRotation = config.treeRotationEnabled;
 let windowSnowEnabled = config.windowSnowEnabled;
 let geometry;
 let snowEnabled = true;
@@ -41,7 +46,7 @@ function updateDisplay() {
   if (!equalBounds(geometry?.bounds, bounds)) {
     overlay.setBounds(bounds);
     windowGeneration++;
-    publishWindows(null);
+    publishWindowSnapshot(null);
   }
   if (!geometry || !equalBounds(geometry.bounds, bounds) ||
       next.top !== geometry.top || next.left !== geometry.left ||
@@ -75,7 +80,7 @@ function readWindows(stdout) {
     [id, pid, x, y, w, h, layer, z].every(Number.isFinite) &&
     pid !== process.pid && owner && owner !== 'Window Server' && owner !== 'SystemUIServer' &&
     owner !== 'Control Center' && owner !== 'Dock' && layer === 0 &&
-    w >= config.windowMinWidth && h >= config.windowMinHeight &&
+    w > 0 && h > 0 &&
     x < bounds.x + bounds.width && x + w > bounds.x &&
     y < bounds.y + bounds.height && y + h > bounds.y
   ).sort((a, b) => a.z - b.z).map(({ pid, x, y, ...entry }) => ({
@@ -83,6 +88,39 @@ function readWindows(stdout) {
     x: x - bounds.x,
     y: y - bounds.y,
   }));
+}
+
+function publishWindowSnapshot(windows) {
+  desktopWindows = windows;
+  const snowWindows = snowEnabled && windowSnowEnabled && windows
+    ? windows.filter(({ w, h }) => w >= config.windowMinWidth && h >= config.windowMinHeight)
+    : null;
+  publishWindows(snowWindows);
+
+  const bounds = geometry?.bounds;
+  // A native full-screen Space exposes a window covering the display bounds,
+  // while a zoomed window ordinarily covers only the work area.
+  const fullScreen = Boolean(windows?.some(({ x, y, w, h }) =>
+    x <= 2 && y <= 2 && x + w >= bounds.width - 2 && y + h >= bounds.height - 2));
+  const desktop = treeEnabled && windows ? { windows, fullScreen } : null;
+  const snapshot = JSON.stringify(desktop);
+  if (snapshot !== lastDesktopSnapshot) {
+    lastDesktopSnapshot = snapshot;
+    send('desktop:windows', desktop);
+  }
+}
+
+function adjustWindowPollRate() {
+  const needed = rendererReady && process.platform === 'darwin' &&
+    (treeEnabled || (snowEnabled && windowSnowEnabled));
+  const overlap = treeEnabled && treeBounds && desktopWindows?.some(({ x, y, w, h }) =>
+    x < treeBounds.right && x + w > treeBounds.left &&
+    y < treeBounds.bottom && y + h > treeBounds.top);
+  const rate = needed ? (overlap ? config.treeWindowPollMs : config.windowPollMs) : undefined;
+  if (rate === windowPollRate) return;
+  windowPollRate = rate;
+  clearInterval(windowTimer);
+  if (rate !== undefined) windowTimer = setInterval(pollWindows, rate);
 }
 
 function pollWindows() {
@@ -101,19 +139,16 @@ function pollWindows() {
         // A missing or malformed snapshot leaves ground snow active.
       }
     }
-    publishWindows(windows);
+    publishWindowSnapshot(windows);
+    adjustWindowPollRate();
   });
 }
 
 function updateWindowPolling() {
-  clearInterval(windowTimer);
   windowGeneration++;
-  if (rendererReady && snowEnabled && windowSnowEnabled && process.platform === 'darwin') {
-    pollWindows();
-    windowTimer = setInterval(pollWindows, config.windowPollMs);
-  } else {
-    publishWindows(null);
-  }
+  adjustWindowPollRate();
+  publishWindowSnapshot(windowPollRate === undefined ? null : desktopWindows);
+  if (windowPollRate !== undefined) pollWindows();
 }
 
 function updateDisplayPolling() {
@@ -158,11 +193,19 @@ function createTray() {
         menu.getMenuItemById('replay-tree').enabled = treeEnabled;
         updateDisplayPolling();
         send('tree:enabled', treeEnabled);
+        updateWindowPolling();
       },
     },
     {
       id: 'replay-tree', label: 'Replay tree intro', enabled: treeEnabled,
       click: () => send('tree:replay'),
+    },
+    {
+      label: 'Tree rotation', type: 'checkbox', checked: treeRotation,
+      click: (item) => {
+        treeRotation = item.checked;
+        send('tree:rotation', treeRotation);
+      },
     },
     { label: 'Clear snow', click: () => send('snow:clear') },
     { type: 'separator' },
@@ -203,8 +246,11 @@ app.whenReady().then(() => {
     rendererReady = true;
     geometry = undefined;
     lastWindowSnapshot = undefined;
+    lastDesktopSnapshot = undefined;
+    treeBounds = undefined;
     send('snow:config', config);
     setSnowEnabled(snowEnabled);
+    send('tree:rotation', treeRotation);
     send('tree:enabled', treeEnabled);
     overlay.showInactive();
   });
@@ -215,11 +261,19 @@ app.whenReady().then(() => {
     });
   }
   powerMonitor.on('resume', () => {
-    if (rendererReady && snowEnabled) {
+    if (rendererReady && (snowEnabled || treeEnabled)) {
       updateDisplay();
-      pollCursor();
+      if (snowEnabled) pollCursor();
       updateWindowPolling();
     }
+  });
+
+  ipcMain.on('tree:bounds', (event, bounds) => {
+    if (event.sender !== overlay.webContents) return;
+    if (bounds !== null && (!bounds ||
+        ![bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite))) return;
+    treeBounds = bounds;
+    adjustWindowPollRate();
   });
 
   createTray();
