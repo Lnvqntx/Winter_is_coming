@@ -42,7 +42,8 @@ function setSurface(next) {
     }
   }
   surface = { ...next, count, columns, hasSnow: columns.some((depth) => depth > 0) };
-  scheduleFrame();
+  if (windowEntries) setWindows(windowEntries);
+  scheduleFrame(true);
 }
 
 function addFlake(x, y, vx = 0, vy = 0) {
@@ -214,6 +215,10 @@ function drawPile(pile) {
 
 function draw() {
   context.clearRect(0, 0, width, height);
+  context.save();
+  context.beginPath();
+  context.rect(surface.left, surface.top, surface.right - surface.left, height - surface.top);
+  context.clip();
   context.fillStyle = 'rgba(237, 247, 255, 0.87)';
   drawPile(surface);
   for (let i = windowPiles.length - 1; i >= 0; i--) drawPile(windowPiles[i]);
@@ -224,7 +229,7 @@ function draw() {
     context.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
     context.fill();
   }
-  context.globalAlpha = 1;
+  context.restore();
 }
 
 function scheduleFrame(redraw = false) {
