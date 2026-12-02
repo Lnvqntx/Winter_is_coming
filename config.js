@@ -9,6 +9,8 @@ module.exports = Object.freeze({
   windowPollTimeoutMs: 1500,
   windowMinWidth: 100,
   windowMinHeight: 40,
+  windowSnowMinTopGap: 40,
+  windowSnowMaximizedRatio: 0.9,
   windowPileMaxHeight: 18,
   windowReleaseLimit: 16,
   maxPixelRatio: 1.5,

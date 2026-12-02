@@ -31,6 +31,7 @@ function equalBounds(a, b) {
 function updateDisplay() {
   const { bounds, workArea } = screen.getPrimaryDisplay();
   const next = {
+    top: Math.max(0, workArea.y - bounds.y),
     left: Math.max(0, workArea.x - bounds.x),
     right: Math.min(bounds.width, workArea.x + workArea.width - bounds.x),
     ground: Math.min(bounds.height, workArea.y + workArea.height - bounds.y),
@@ -42,7 +43,8 @@ function updateDisplay() {
     publishWindows(null);
   }
   if (!geometry || !equalBounds(geometry.bounds, bounds) ||
-      next.left !== geometry.left || next.right !== geometry.right || next.ground !== geometry.ground) {
+      next.top !== geometry.top || next.left !== geometry.left ||
+      next.right !== geometry.right || next.ground !== geometry.ground) {
     geometry = { bounds, ...next };
     send('snow:surface', next);
   }

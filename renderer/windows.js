@@ -1,12 +1,20 @@
 'use strict';
 
+let windowEntries = null;
 let windowPiles = [];
 let windowsById = new Map();
 
 function exposedSpans(entry, frontWindows) {
-  let spans = [[entry.x, entry.x + entry.w]];
+  const { top, left, right, ground } = surface;
+  const gap = config.windowSnowMinTopGap;
+  const spanLeft = Math.max(left, entry.x);
+  const spanRight = Math.min(right, entry.x + entry.w);
+  if (spanLeft >= spanRight || entry.y < top + gap || entry.y >= ground) return [];
+
+  let spans = [[spanLeft, spanRight]];
   for (const front of frontWindows) {
-    if (front.y > entry.y || front.y + front.h <= entry.y) continue;
+    // A foreground window can block the approach even if it ends above this edge.
+    if (front.y > entry.y || front.y + front.h <= entry.y - gap) continue;
     const right = front.x + front.w;
     spans = spans.flatMap(([start, end]) => {
       if (right <= start || front.x >= end) return [[start, end]];
@@ -46,6 +54,7 @@ function releaseColumns(pile, first, budget) {
 }
 
 function setWindows(entries) {
+  windowEntries = entries;
   if (entries === null) {
     windowPiles = [];
     windowsById.clear();
@@ -53,12 +62,23 @@ function setWindows(entries) {
     return;
   }
 
+  if (!surface) return;
   const active = new Map();
   const frontWindows = [];
+  const { top, left, right, ground } = surface;
+  const maximizedRatio = Math.min(1, config.windowSnowMaximizedRatio);
   let budget = Math.min(config.windowReleaseLimit, config.flakeLimit - flakes.length);
   for (const entry of entries) {
+    const visibleWidth = Math.min(right, entry.x + entry.w) - Math.max(left, entry.x);
+    const visibleHeight = Math.min(ground, entry.y + entry.h) - Math.max(top, entry.y);
+    const coversWorkArea = visibleWidth >= (right - left) * maximizedRatio &&
+      visibleHeight >= (ground - top) * maximizedRatio;
+    const spans = coversWorkArea ? [] : exposedSpans(entry, frontWindows);
+    // Even windows without a pile can block the approach to windows behind them.
+    frontWindows.push(entry);
+    if (!spans.length) continue;
+
     const count = Math.ceil(entry.w / config.pileColumnWidth);
-    const spans = exposedSpans(entry, frontWindows);
     // Each poll coalesces drag events. Keep the original columns at the new origin.
     const previous = windowsById.get(entry.id);
     const pile = previous ?? { columns: new Float32Array(0), hasSnow: false };
@@ -70,14 +90,13 @@ function setWindows(entries) {
       left: entry.x, right: entry.x + entry.w, ground: entry.y, count, spans,
     });
     active.set(entry.id, pile);
-    frontWindows.push(entry);
   }
 
   for (const [id, pile] of windowsById) {
     if (!active.has(id)) budget -= releaseColumns(pile, 0, budget);
   }
   windowsById = active;
-  windowPiles = [...active.values()].filter((pile) => pile.spans.length);
+  windowPiles = [...active.values()];
   scheduleFrame(true);
 }
 

@@ -33,6 +33,12 @@ Electron is pinned to **39.8.10**. Its versioned documentation lists macOS 12 as
 4. Switch to another Space. After the next snapshot, piles should follow the windows visible in that Space. Try an empty Space and look for ground and Dock snow.
 5. In the snowflake menu, uncheck **Snow on windows**. Window piles should disappear while ground snow continues. Recheck it to resume accumulation. **Clear snow** clears both kinds of pile.
 
+### Check maximized and full-screen windows
+
+1. Maximize Chrome so its top edge sits just below the menu bar. Wait for falling snow. Chrome's top edge and tab strip should remain free of snow piles, and flakes should stay below the menu bar.
+2. Restore and shrink Chrome. Move it down until there is at least 40 px of open space above it, then wait for a thin pile. Move another window in front so it leaves less than 40 px of space above part of Chrome's edge. Only the remaining exposed segments should collect snow.
+3. Maximize Chrome again with a pile visible. The old pile should break into falling flakes. Use the green button to enter macOS full screen and check for ground snow without a window pile. With a left or right Dock, check that flakes stay out of the reserved Dock strip.
+
 ## Configuration
 
 Edit `config.js`, then quit and restart the app.
@@ -42,6 +48,8 @@ Edit `config.js`, then quit and restart the app.
 | `fps`, `cursorHz`, `displayCheckMs`, `maxPixelRatio` | Draw rate (capped at 30 FPS), pointer and display polling, and canvas resolution |
 | `windowSnowEnabled` | Initial **Snow on windows** setting |
 | `windowPollMs`, `windowPollTimeoutMs`, `windowMinWidth`, `windowMinHeight` | macOS window polling interval, timeout, and minimum app-window size in points |
+| `windowSnowMinTopGap` | Free space required above a window edge, in logical pixels (default 40) |
+| `windowSnowMaximizedRatio` | Fraction of both work-area dimensions a window must cover before window snow is suppressed (default 0.9) |
 | `windowPileMaxHeight`, `windowReleaseLimit` | Maximum window pile height and number of flakes released per changed window snapshot |
 | `flakeLimit`, `spawnPerSecond`, `radius`, `fallSpeed`, `opacity` | Particle count, spawn rate, and per-flake variation |
 | `windSpeed`, `windPeriodSeconds`, `flutterSpeed` | Slow wind changes and individual flake drift |
