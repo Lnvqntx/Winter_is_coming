@@ -301,7 +301,8 @@ function drawTree(dt) {
   if (!tree.mask) return;
   if (treeRotation && !intro) tree.angle = (tree.angle + dt * turn / config.treeRotationSeconds) % turn;
 
-  if (!snowAnimating() || tree.time + 0.0001 >= tree.nextPaint) {
+  const treeSetsCadence = !snowAnimating() && (!lights?.mask || tree.fps >= config.lightsFps);
+  if (treeSetsCadence || tree.time + 0.0001 >= tree.nextPaint) {
     const start = performance.now();
     renderTreeLayer(tree.time / config.treeIntroSeconds);
     tuneTreePerformance(performance.now() - start);

@@ -44,6 +44,7 @@ function setSurface(next) {
   surface = { ...next, count, columns, hasSnow: columns.some((depth) => depth > 0) };
   if (windowEntries) setWindows(windowEntries);
   layoutTree();
+  layoutLights();
   scheduleFrame(true);
 }
 
@@ -227,6 +228,7 @@ function draw(dt) {
     for (let i = windowPiles.length - 1; i >= 0; i--) drawPile(windowPiles[i]);
   }
   drawTree(dt);
+  drawLights(dt);
   if (enabled) {
     context.fillStyle = 'rgba(237, 247, 255, 0.87)';
     context.fillStyle = '#f4faff';
@@ -246,14 +248,15 @@ function snowAnimating() {
 }
 
 function scheduleFrame(redraw = false) {
-  if (frameId === null && surface && (redraw || tree?.mask || snowAnimating())) {
+  if (frameId === null && surface && (redraw || tree?.mask || lights?.mask || snowAnimating())) {
     frameId = requestAnimationFrame(frame);
   }
 }
 
 function frame(now) {
   frameId = null;
-  const fps = snowAnimating() || !tree?.mask ? config.fps : Math.min(config.fps, tree.fps);
+  const decorationFps = Math.max(tree?.mask ? tree.fps : 0, lights?.mask ? config.lightsFps : 0);
+  const fps = snowAnimating() || !decorationFps ? config.fps : Math.min(config.fps, decorationFps);
   const interval = 1000 / Math.min(fps, 30);
   if (nextFrame === undefined || now >= nextFrame) {
     const dt = lastFrame === undefined ? interval / 1000 : Math.min(now - lastFrame, interval * 1.5) / 1000;
@@ -294,11 +297,27 @@ window.winter.onTreeEnabled((value) => {
   layoutTree();
   scheduleFrame(true);
 });
-window.winter.onDesktopWindows(setDesktopWindows);
+window.winter.onDesktopWindows((value) => {
+  setDesktopWindows(value);
+  refreshLightsMask();
+});
 window.winter.onTreeRotation((value) => {
   treeRotation = value;
 });
-window.winter.onTreeReplay(replayTree);
+window.winter.onLightsEnabled((value) => {
+  lightsEnabled = value;
+  layoutLights();
+  scheduleFrame(true);
+});
+window.winter.onLightMode((value) => {
+  lightMode = value;
+  if (lights) lights.nextPaint = lights.time;
+  scheduleFrame(true);
+});
+window.winter.onReplayIntro(() => {
+  replayTree();
+  replayLights();
+});
 window.winter.onClear(() => {
   flakes.length = 0;
   for (const pile of [surface, ...windowsById.values(), ...(tree?.branches ?? [])]) {
@@ -314,6 +333,7 @@ window.addEventListener('resize', () => {
   if (config) {
     resizeCanvas();
     layoutTree();
+    layoutLights();
   }
   scheduleFrame(true);
 });

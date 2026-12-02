@@ -22,6 +22,9 @@ let windowSnowEnabled = config.windowSnowEnabled;
 let geometry;
 let snowEnabled = true;
 let treeEnabled = config.treeEnabled;
+let lightsEnabled = config.lightsEnabled;
+const lightModes = ['Auto', 'Twinkle', 'Chase', 'Sparkle'];
+let lightMode = lightModes.some((mode) => mode.toLowerCase() === config.lightMode) ? config.lightMode : 'auto';
 let rendererReady = false;
 
 function send(channel, value) {
@@ -102,7 +105,7 @@ function publishWindowSnapshot(windows) {
   // while a zoomed window ordinarily covers only the work area.
   const fullScreen = Boolean(windows?.some(({ x, y, w, h }) =>
     x <= 2 && y <= 2 && x + w >= bounds.width - 2 && y + h >= bounds.height - 2));
-  const desktop = treeEnabled && windows ? { windows, fullScreen } : null;
+  const desktop = (treeEnabled || lightsEnabled) && windows ? { windows, fullScreen } : null;
   const snapshot = JSON.stringify(desktop);
   if (snapshot !== lastDesktopSnapshot) {
     lastDesktopSnapshot = snapshot;
@@ -112,7 +115,7 @@ function publishWindowSnapshot(windows) {
 
 function adjustWindowPollRate() {
   const needed = rendererReady && process.platform === 'darwin' &&
-    (treeEnabled || (snowEnabled && windowSnowEnabled));
+    (treeEnabled || lightsEnabled || (snowEnabled && windowSnowEnabled));
   const overlap = treeEnabled && treeBounds && desktopWindows?.some(({ x, y, w, h }) =>
     x < treeBounds.right && x + w > treeBounds.left &&
     y < treeBounds.bottom && y + h > treeBounds.top);
@@ -154,7 +157,7 @@ function updateWindowPolling() {
 function updateDisplayPolling() {
   clearInterval(displayTimer);
   updateDisplay();
-  if (snowEnabled || treeEnabled) {
+  if (snowEnabled || treeEnabled || lightsEnabled) {
     displayTimer = setInterval(updateDisplay, config.displayCheckMs);
   }
 }
@@ -190,15 +193,15 @@ function createTray() {
       label: 'Show tree', type: 'checkbox', checked: treeEnabled,
       click: (item) => {
         treeEnabled = item.checked;
-        menu.getMenuItemById('replay-tree').enabled = treeEnabled;
+        menu.getMenuItemById('replay-intro').enabled = treeEnabled || lightsEnabled;
         updateDisplayPolling();
         send('tree:enabled', treeEnabled);
         updateWindowPolling();
       },
     },
     {
-      id: 'replay-tree', label: 'Replay tree intro', enabled: treeEnabled,
-      click: () => send('tree:replay'),
+      id: 'replay-intro', label: 'Replay intro', enabled: treeEnabled || lightsEnabled,
+      click: () => send('decorations:replay'),
     },
     {
       label: 'Tree rotation', type: 'checkbox', checked: treeRotation,
@@ -206,6 +209,26 @@ function createTray() {
         treeRotation = item.checked;
         send('tree:rotation', treeRotation);
       },
+    },
+    {
+      label: 'Show lights', type: 'checkbox', checked: lightsEnabled,
+      click: (item) => {
+        lightsEnabled = item.checked;
+        menu.getMenuItemById('replay-intro').enabled = treeEnabled || lightsEnabled;
+        updateDisplayPolling();
+        send('lights:enabled', lightsEnabled);
+        updateWindowPolling();
+      },
+    },
+    {
+      label: 'Light mode',
+      submenu: lightModes.map((label) => ({
+        label, type: 'radio', checked: label.toLowerCase() === lightMode,
+        click: () => {
+          lightMode = label.toLowerCase();
+          send('lights:mode', lightMode);
+        },
+      })),
     },
     { label: 'Clear snow', click: () => send('snow:clear') },
     { type: 'separator' },
@@ -252,6 +275,8 @@ app.whenReady().then(() => {
     setSnowEnabled(snowEnabled);
     send('tree:rotation', treeRotation);
     send('tree:enabled', treeEnabled);
+    send('lights:mode', lightMode);
+    send('lights:enabled', lightsEnabled);
     overlay.showInactive();
   });
 
@@ -261,7 +286,7 @@ app.whenReady().then(() => {
     });
   }
   powerMonitor.on('resume', () => {
-    if (rendererReady && (snowEnabled || treeEnabled)) {
+    if (rendererReady && (snowEnabled || treeEnabled || lightsEnabled)) {
       updateDisplay();
       if (snowEnabled) pollCursor();
       updateWindowPolling();
