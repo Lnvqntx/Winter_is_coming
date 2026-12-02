@@ -8,9 +8,28 @@
     "node": "20.x"
   },
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "autostart:install": "node scripts/install-autostart.js install",
+    "autostart:uninstall": "node scripts/install-autostart.js uninstall",
+    "autostart:status": "node scripts/install-autostart.js status",
+    "launcher:create": "node scripts/make-launcher.js"
   },
   "devDependencies": {
     "electron": "39.8.10"
-  }
+  },
+  "description": "A click-through Christmas overlay for macOS with falling snow, a glyph tree, and desktop lights.",
+  "keywords": [
+    "macos",
+    "electron",
+    "christmas",
+    "desktop-overlay",
+    "snow"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lnvqntx/Winter_is_coming.git"
+  },
+  "license": "MIT",
+  "author": "Lochan",
+  "homepage": "https://github.com/Lnvqntx/Winter_is_coming#readme"
 }
