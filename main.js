@@ -23,7 +23,7 @@ let geometry;
 let snowEnabled = true;
 let treeEnabled = config.treeEnabled;
 let lightsEnabled = config.lightsEnabled;
-const lightModes = ['Auto', 'Twinkle', 'Chase', 'Sparkle'];
+const lightModes = ['Auto', 'Twinkle', 'Chase', 'Sparkle', 'Wave'];
 let lightMode = lightModes.some((mode) => mode.toLowerCase() === config.lightMode) ? config.lightMode : 'auto';
 let rendererReady = false;
 
