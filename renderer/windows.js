@@ -118,7 +118,7 @@ function pileLanding(x, oldBottom, bottom) {
     const top = pile.ground - (pile.columns[column] ?? 0);
     const hit = oldBottom <= top ? top : pile.ground;
     if (bottom >= hit && hit < earliest && isExposed(pile, x) &&
-        (!windowPile || !treeContains(x, pile.ground))) {
+        (windowPile || tree.mask.contains(x, pile.ground))) {
       earliest = hit;
       landing = pile;
     }

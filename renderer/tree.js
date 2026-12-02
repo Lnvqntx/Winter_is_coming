@@ -1,249 +1,323 @@
 'use strict';
 
-const greens = ['#3ca965', '#56c47a', '#77d991', '#a3e9a0'];
-const ornaments = ['#ff626e', '#ffd36e', '#82bfff', '#fff5e5'];
+const turn = Math.PI * 2;
 let treeEnabled = false;
+let treeRotation = false;
+let desktopWindows = null;
 let tree;
-let treeTime = 0;
 let treePiles = [];
 
-// All text and shadow blur happen here, when a sprite is created.
-function treeCanvas(w, h, scale) {
-  const image = document.createElement('canvas');
-  image.width = Math.ceil(w * scale);
-  image.height = Math.ceil(h * scale);
-  const ctx = image.getContext('2d');
-  ctx.scale(scale, scale);
-  return { image, ctx, w, h };
-}
+function buildTreeModel(atlas) {
+  const foliage = [];
+  const accents = [];
+  const trunk = [];
+  const count = Math.max(1, Math.round(config.treeGlyphCount));
+  const tiers = Math.max(2, Math.round(config.treeTierCount));
+  const arms = Array.from({ length: tiers }, (_, tier) =>
+    Array.from({ length: 10 + tier }, (_, arm) =>
+      (arm / (10 + tier) + tier * 0.137 + (Math.random() - 0.5) * 0.025) * turn));
 
-function glyphSprite(character, color, size, scale) {
-  const box = Math.ceil(size * 1.65);
-  const sprite = treeCanvas(box, box, scale);
-  const { ctx } = sprite;
-  ctx.font = `bold ${size}px Menlo, monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = size * scale * 0.23;
-  ctx.fillText(character, box / 2, box / 2);
-  return sprite;
-}
-
-function drawSprite(ctx, sprite, x, y) {
-  ctx.drawImage(sprite.image, x - sprite.w / 2, y - sprite.h / 2, sprite.w, sprite.h);
-}
-
-function treeGlow(ctx, x, y, radius, color) {
-  const glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
-  glow.addColorStop(0, color);
-  glow.addColorStop(1, 'rgba(83, 195, 111, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-}
-
-function treeStar(ctx, x, y, radius) {
-  ctx.save();
-  ctx.fillStyle = '#ffdf80';
-  ctx.shadowColor = '#ffc751';
-  ctx.shadowBlur = radius;
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const angle = i * Math.PI / 5 - Math.PI / 2;
-    const length = i % 2 ? radius * 0.44 : radius;
-    ctx.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+  function branch(tier, arm, fraction, jitter) {
+    const level = tier / (tiers - 1);
+    const angle = arms[tier][arm] + fraction * 0.39;
+    const radius = (0.069 + level * 0.303) * fraction;
+    const spread = jitter * (0.45 + level * 0.55);
+    return {
+      x: Math.cos(angle) * radius + (Math.random() - 0.5) * spread,
+      y: 0.12 + 0.673 * level + 0.082 * fraction ** 2 + (Math.random() - 0.5) * spread * 1.8,
+      z: Math.sin(angle) * radius + (Math.random() - 0.5) * spread,
+    };
   }
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
 
-function layoutTree() {
-  tree = undefined;
-  treePiles = [];
-  if (!treeEnabled || !surface || width === 0 || height === 0) return;
-  const { left, right, top, ground } = surface;
-  const bottom = ground - config.treeBottomGap;
-  const availableWidth = right - left;
-  const treeHeight = Math.min(height * config.treeHeightRatio, bottom - top - config.pileMaxHeight,
-    availableWidth / 0.83);
-  if (treeHeight < 60) return;
-  const size = treeHeight / 30;
-  const stepX = size * 0.76;
-  const treeWidth = Math.ceil(30 * stepX + 2 * size);
-  const x = left + Math.max(0, Math.min(config.treeX, availableWidth - treeWidth));
-  const y = bottom - treeHeight;
-  const center = treeWidth / 2;
-  const starY = size * 1.25;
-  const scale = Math.min(window.devicePixelRatio, config.maxPixelRatio);
-  const greenSprites = greens.map((color) => glyphSprite('$', color, size, scale));
-  const brown = glyphSprite('$', '#bb8455', size, scale);
-  const ornamentSprites = ornaments.map((color) => glyphSprite('h', color, size * 1.1, scale));
-  const glyphs = [];
-  const lights = [];
-  const rows = [];
-  const branches = [];
-
-  function addGlyph(sprite, gx, gy) {
-    glyphs.push({
-      sprite, x: gx, y: gy, delay: Math.random() * 0.4,
-      duration: 0.39 + Math.random() * 0.07,
-      drift: (Math.random() - 0.5) * treeWidth * 1.8,
-      rotation: (Math.random() - 0.5) * 1.3,
+  function add(list, point, kind, char = 0, color = 0) {
+    list.push({
+      ...point, kind, char, color,
+      phase: Math.random() * turn, rate: 0.7 + Math.random() * 3.1,
+      shadeVariation: (Math.random() - 0.5) * 0.14,
+      delay: Math.random() * 0.39, duration: 0.35 + Math.random() * 0.09,
+      drift: (Math.random() - 0.5) * 0.75,
     });
   }
 
-  for (let tier = 0; tier < 4; tier++) {
-    for (let row = 0; row < 6; row++) {
-      const rowIndex = tier * 6 + row;
-      const half = tier + Math.round(row * (5 + tier * 2) / 5);
-      const gy = size * (3 + rowIndex);
-      rows.push(half * stepX + size / 2);
-      for (let col = -half; col <= half; col++) {
-        const shade = (rowIndex * 3 + Math.abs(col) + (col > 0 ? 1 : 0)) % greens.length;
-        addGlyph(greenSprites[shade], center + col * stepX, gy);
-      }
-      if (row === 2 || row === 4 || row === 5) {
-        for (const fraction of row === 5 ? [-0.81, 0, 0.81] : [-0.55, 0.64]) {
-          lights.push({ x: center + Math.round(half * fraction) * stepX, y: gy });
-        }
-      }
-      if (row === 5 && config.treeBranchSnow) {
-        for (const side of [-1, 1]) {
-          const tip = x + center + side * half * stepX;
-          const branchLeft = tip - stepX / 2;
-          branches.push({
-            left: branchLeft, right: branchLeft + stepX, offset: gy - size * 0.43,
-            count: Math.ceil(stepX / config.pileColumnWidth), columns: new Float32Array(0),
-            maxHeight: config.treeBranchPileMaxHeight, hasSnow: false,
-          });
-        }
-      }
-    }
-  }
-  for (let row = 0; row < 3; row++) {
-    for (let col = -1; col <= 1; col++) addGlyph(brown, center + col * stepX, size * (27 + row));
+  const trunkCount = Math.min(count, Math.max(1, Math.round(count * 0.047)));
+  for (let i = 0; i < count - trunkCount; i++) {
+    const tier = Math.min(tiers - 1, Math.floor(Math.random() ** 0.69 * tiers));
+    const arm = Math.floor(Math.random() * arms[tier].length);
+    const fraction = 0.055 + Math.random() ** 0.62 * 0.945;
+    const char = atlas.chars.length === 1 || Math.random() < config.treeDollarWeight ? 0 :
+      1 + Math.floor(Math.random() * (atlas.chars.length - 1));
+    add(foliage, branch(tier, arm, fraction, 0.088), 'foliage', char);
   }
 
-  const body = treeCanvas(treeWidth, treeHeight, scale);
-  const composite = treeCanvas(treeWidth, treeHeight, scale);
-  body.ctx.save();
-  body.ctx.translate(center, treeHeight - size * 1.5);
-  body.ctx.scale(2.2, 1);
-  treeGlow(body.ctx, 0, 0, size * 1.5, 'rgba(97, 205, 125, 0.30)');
-  body.ctx.restore();
-  for (const glyph of glyphs) drawSprite(body.ctx, glyph.sprite, glyph.x, glyph.y);
-  treeStar(body.ctx, center, starY, size * 0.79);
-  tree = {
-    x, y, baseY: y, w: treeWidth, h: treeHeight, size, center, starY, rows, glyphs, lights,
-    ornamentSprites, body, composite, branches, idleFrame: -1,
-  };
-  positionTree();
-  updateTreePiles();
+  for (let i = 0; i < trunkCount; i++) {
+    const angle = Math.random() * turn;
+    const radius = Math.sqrt(Math.random()) * 0.042;
+    add(trunk, { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, y: 0.816 + Math.random() * 0.174 }, 'trunk');
+  }
+
+  for (let strand = 0; strand < config.treeGarlandCount; strand++) {
+    for (let i = 0; i < 100; i++) {
+      const t = i / 99;
+      const angle = t * turn * 2.15 + strand * turn / config.treeGarlandCount;
+      const radius = 0.089 + (0.288 * t) + 0.011 * Math.sin(t * turn * 6);
+      add(accents, {
+        x: Math.cos(angle) * radius, z: Math.sin(angle) * radius,
+        y: 0.209 + t * 0.638 + 0.012 * Math.sin(angle * 2),
+      }, 'garland', i % 4 ? 0 : i % atlas.chars.length, strand % config.treeGarlandColors.length);
+    }
+  }
+
+  for (let i = 0; i < config.treeOrnamentCount; i++) {
+    const tier = 1 + i % (tiers - 1);
+    const arm = Math.floor(i / (tiers - 1) * 2.63 + tier) % arms[tier].length;
+    add(accents, branch(tier, arm, 0.94, 0.01), 'bauble', 0, i % config.treeBaubleColors.length);
+  }
+  for (let i = 0; i < config.treeLightCount; i++) {
+    const tier = Math.min(tiers - 1, Math.floor(Math.random() ** 0.72 * tiers));
+    add(accents, branch(tier, Math.floor(Math.random() * arms[tier].length), 0.44 + Math.random() * 0.55, 0.049),
+      'fairy', 0, i % config.treeFairyColors.length);
+  }
+
+  return { foliage, trunk, accents, projected: [] };
+}
+
+function layoutTree() {
+  const previous = tree;
+  tree = undefined;
+  treePiles = [];
+  if (treeEnabled && surface && width && height) {
+    const { left, right, top, ground } = surface;
+    const bottom = ground - config.treeBottomGap;
+    const space = right - left;
+    const h = Math.min(height * config.treeHeightRatio, bottom - top - config.pileMaxHeight,
+      (space - 1) / config.treeWidthRatio);
+    if (h >= 60) {
+      const w = Math.ceil(h * config.treeWidthRatio);
+      const x = left + Math.max(0, Math.min(config.treeX, space - w));
+      const scale = Math.min(window.devicePixelRatio, config.maxPixelRatio);
+      const layer = treeCanvas(w, bottom - top, scale);
+      const atlas = buildTreeAtlas(h * config.treeGlyphSize, scale);
+      const model = previous?.model ?? buildTreeModel(atlas);
+      const glow = treeCanvas(w, h, scale);
+      glow.ctx.save();
+      glow.ctx.translate(w / 2, h * 0.974);
+      glow.ctx.scale(3.8, 0.29);
+      radialSprite(glow.ctx, 0, 0, h * 0.083, config.treeGarlandColors[0], 0.31);
+      glow.ctx.restore();
+      glow.ctx.save();
+      glow.ctx.translate(w / 2, h * 0.53);
+      glow.ctx.scale(0.77, 1.15);
+      radialSprite(glow.ctx, 0, 0, h * 0.4, config.treeGarlandColors[0], 0.11);
+      glow.ctx.restore();
+      tree = {
+        x, w, h, top, bottom, y: bottom - h, layer, atlas, glow, model,
+        time: previous?.time ?? 0, angle: previous?.angle ?? 0, nextPaint: 0,
+        glyphCount: previous?.glyphCount ?? config.treeGlyphCount,
+        fps: previous?.fps ?? config.treeFps, cost: 0, samples: 0,
+      };
+      const branches = [];
+      if (config.treeBranchSnow) {
+        for (let tier = 0; tier < config.treeTierCount; tier++) {
+          const level = tier / Math.max(1, config.treeTierCount - 1);
+          const radius = (0.069 + level * 0.303) * w / 0.83;
+          for (const side of [-1, 1]) {
+            const branchLeft = x + w / 2 + side * radius - h * 0.012;
+            const branchWidth = h * 0.024;
+            branches.push({
+              left: branchLeft, right: branchLeft + branchWidth, offset: h * (0.186 + 0.673 * level),
+              count: Math.ceil(branchWidth / config.pileColumnWidth), columns: new Float32Array(0),
+              maxHeight: config.treeBranchPileMaxHeight, hasSnow: false,
+            });
+          }
+        }
+      }
+      tree.branches = branches;
+      positionTree();
+    }
+  }
+  refreshTreeMask(true);
+}
+
+function treeAnimating() {
+  return tree && tree.time < config.treeIntroSeconds;
+}
+
+function refreshTreeMask(reportBounds = false) {
+  if (tree) {
+    const top = treeAnimating() ? tree.top :
+      Math.max(tree.top, tree.bottom - tree.h - config.pileMaxHeight - tree.h * 0.03);
+    tree.bounds = { left: tree.x, right: tree.x + tree.w, top, bottom: tree.bottom };
+    tree.mask = desktopOnlyMask(tree.bounds, desktopWindows);
+  }
+  if (reportBounds) window.winter.setTreeBounds(tree?.bounds ?? null);
+  treePiles = tree?.mask && !treeAnimating() ? tree.branches : [];
+  scheduleFrame(true);
+}
+
+function setDesktopWindows(value) {
+  desktopWindows = value;
+  refreshTreeMask();
 }
 
 function positionTree() {
   if (!tree) return;
   let depth = 0;
   if (enabled && surface.hasSnow) {
-    const center = tree.x + tree.center - surface.left;
-    const first = Math.floor((center - tree.size * 1.5) / config.pileColumnWidth);
-    const last = Math.floor((center + tree.size * 1.5) / config.pileColumnWidth);
+    const center = tree.x + tree.w / 2 - surface.left;
+    const radius = tree.h * 0.064;
+    const first = Math.floor((center - radius) / config.pileColumnWidth);
+    const last = Math.floor((center + radius) / config.pileColumnWidth);
     for (let column = first; column <= last; column++) {
       depth = Math.max(depth, surface.columns[column] ?? 0);
     }
   }
-  tree.y = tree.baseY - depth;
+  tree.y = tree.bottom - tree.h - depth;
   for (const branch of tree.branches) branch.ground = tree.y + branch.offset;
 }
 
-function updateTreePiles() {
-  treePiles = tree && config.treeBranchSnow && treeTime >= config.treeIntroSeconds * 0.86
-    ? tree.branches : [];
-}
-
-function treeHalfWidth(y) {
-  if (!tree) return 0;
-  const row = Math.round((y - tree.y) / tree.size - 3);
-  return tree.rows[row] ?? (row >= 24 && row <= 26 ? tree.size * 1.4 : 0);
-}
-
-function treeContains(x, y) {
-  const half = treeHalfWidth(y);
-  return half > 0 && Math.abs(x - tree.x - tree.center) < half;
-}
-
 function replayTree() {
-  treeTime = 0;
-  if (!tree) layoutTree();
-  if (tree) {
-    tree.idleFrame = -1;
-    for (const branch of tree.branches) {
-      branch.columns.fill(0);
-      branch.hasSnow = false;
+  if (!tree) return;
+  tree.time = 0;
+  tree.angle = 0;
+  tree.nextPaint = 0;
+  for (const branch of tree.branches) {
+    branch.columns.fill(0);
+    branch.hasSnow = false;
+  }
+  refreshTreeMask(true);
+}
+
+function projectTreePoint(point, cosine, sine, phase) {
+  const { h, w, y, top } = tree;
+  const x = point.x * cosine - point.z * sine;
+  const z = point.x * sine + point.z * cosine;
+  const perspective = 1 / (1 - z * 0.56);
+  point.px = w / 2 + x * perspective * w / 0.83;
+  point.py = y - top + (0.87 + (point.y - 0.87 + z * 0.055) * perspective) * h;
+  point.depth = z;
+  point.shade = Math.max(0, Math.min(0.999, 0.49 + z * 1.03 - x * 0.62 + point.shadeVariation));
+  point.bucket = z < -0.095 ? 0 : z > 0.115 ? 2 : 1;
+  point.perspective = perspective;
+  if (phase < 0.84 && (point.kind === 'foliage' || point.kind === 'trunk')) {
+    const t = (phase - point.delay) / point.duration;
+    if (t <= 0) return false;
+    if (t < 1) {
+      const drop = t < 0.82 ? (t / 0.82) ** 2 : 1 - 0.026 * Math.sin((t - 0.82) / 0.18 * Math.PI);
+      point.px += w * point.drift * (1 - t) ** 2;
+      point.py = -h * 0.08 + drop * (point.py + h * 0.08);
     }
   }
-  updateTreePiles();
-  scheduleFrame(true);
+  return true;
 }
 
-function treeAnimating() {
-  return Boolean(tree && treeTime < config.treeIntroSeconds);
+function paintTreePoint(ctx, point, fade) {
+  const { atlas, time } = tree;
+  const depth = Math.max(0.24, 0.75 + point.depth * 0.72);
+  let tile;
+  let size = 1;
+  if (point.kind === 'foliage' || point.kind === 'trunk') {
+    const trunk = point.kind === 'trunk';
+    const colors = trunk ? config.treeTrunkColors.length : config.treeColors.length;
+    const offset = trunk ? config.treeColors.length : 0;
+    tile = atlas.glyph[point.char][offset + Math.floor(point.shade * colors)][point.bucket];
+    ctx.globalAlpha = depth;
+  } else {
+    ctx.globalAlpha = depth * fade * (0.66 + 0.34 * Math.sin(time * point.rate + point.phase));
+    if (point.kind === 'bauble') {
+      const cycle = time * 0.09 + point.phase / turn;
+      const step = Math.floor(cycle);
+      const color = (point.color + step) % atlas.bauble.length;
+      const mix = Math.max(0, (cycle - step - 0.75) * 4);
+      tile = atlas.bauble[color];
+      size = 1.16 * point.perspective;
+      if (mix > 0) {
+        const alpha = ctx.globalAlpha;
+        ctx.globalAlpha = alpha * mix;
+        blitTreeSprite(ctx, atlas, atlas.bauble[(color + 1) % atlas.bauble.length], point.px, point.py, size);
+        ctx.globalAlpha = alpha * (1 - mix);
+      }
+    } else if (point.kind === 'fairy') {
+      tile = atlas.fairy[point.color];
+      size = point.perspective;
+    } else {
+      const color = config.treeColors.length + config.treeTrunkColors.length + point.color;
+      tile = atlas.glyph[point.char][color][point.bucket];
+      size = 1.22;
+    }
+  }
+  blitTreeSprite(ctx, atlas, tile, point.px, point.py, size);
+}
+
+function renderTreeLayer(phase) {
+  const { atlas, model, layer, glow, y, top, h, w } = tree;
+  const { ctx } = layer;
+  const cosine = Math.cos(tree.angle);
+  const sine = Math.sin(tree.angle);
+  const fade = Math.max(0, Math.min(1, (phase - 0.79) / 0.21));
+  const points = model.projected;
+  points.length = 0;
+  for (let i = 0; i < Math.min(tree.glyphCount - model.trunk.length, model.foliage.length); i++) {
+    const point = model.foliage[i];
+    if (projectTreePoint(point, cosine, sine, phase)) points.push(point);
+  }
+  for (const point of model.trunk) {
+    if (projectTreePoint(point, cosine, sine, phase)) points.push(point);
+  }
+  if (fade > 0) {
+    for (const point of model.accents) {
+      if (projectTreePoint(point, cosine, sine, phase)) points.push(point);
+    }
+  }
+  points.sort((a, b) => a.depth - b.depth);
+  ctx.clearRect(0, 0, layer.w, layer.h);
+  ctx.globalAlpha = fade;
+  ctx.drawImage(glow.image, 0, y - top, w, h);
+  for (const point of points) paintTreePoint(ctx, point, fade);
+  ctx.globalAlpha = fade * (0.89 + 0.11 * Math.sin(tree.time * 2.4));
+  const pulse = phase > 0.82 && phase < 1 ? Math.sin((phase - 0.82) / 0.18 * Math.PI) : 0;
+  blitTreeSprite(ctx, atlas, atlas.star, w / 2, y - top + h * 0.078, 2.2 + pulse * 0.8);
+  if (pulse > 0) {
+    ctx.globalAlpha = pulse * 0.52;
+    ctx.drawImage(glow.image, 0, y - top, w, h);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function tuneTreePerformance(cost) {
+  tree.cost = tree.samples ? tree.cost * 0.85 + cost * 0.15 : cost;
+  if (++tree.samples < 15 || tree.cost <= config.treeFrameBudgetMs) return;
+  const minGlyphs = Math.min(config.treeGlyphCount, config.treeMinGlyphCount);
+  const minFps = Math.min(config.treeFps, config.treeMinFps);
+  tree.glyphCount = Math.max(minGlyphs, Math.floor(tree.glyphCount * 0.8));
+  tree.fps = Math.max(minFps, Math.floor(tree.fps * 0.85));
+  tree.samples = 0;
 }
 
 function drawTree(dt) {
-  if (!tree) return;
-  const { x, y, w, h, size, center, starY, glyphs, lights, ornamentSprites, body, composite } = tree;
-  treeTime += dt;
-  const phase = treeTime / config.treeIntroSeconds;
-  if (phase < 0.86) {
-    for (const glyph of glyphs) {
-      const t = (phase - glyph.delay) / glyph.duration;
-      if (t <= 0) continue;
-      if (t >= 1) {
-        drawSprite(context, glyph.sprite, x + glyph.x, y + glyph.y);
-        continue;
-      }
-      const drop = t < 0.82 ? (t / 0.82) ** 2 : 1 - 0.022 * Math.sin((t - 0.82) / 0.18 * Math.PI);
-      const gy = -glyph.sprite.h + drop * (y + glyph.y + glyph.sprite.h);
-      context.save();
-      context.translate(x + glyph.x + (1 - t) * glyph.drift, gy);
-      context.rotate((1 - t) * glyph.rotation);
-      drawSprite(context, glyph.sprite, 0, 0);
-      context.restore();
-    }
-    return;
+  if (!tree?.mask) return;
+  const intro = treeAnimating();
+  tree.time += dt;
+  if (intro && !treeAnimating()) refreshTreeMask(true);
+  if (!tree.mask) return;
+  if (treeRotation && !intro) tree.angle = (tree.angle + dt * turn / config.treeRotationSeconds) % turn;
+
+  if (!snowAnimating() || tree.time + 0.0001 >= tree.nextPaint) {
+    const start = performance.now();
+    renderTreeLayer(tree.time / config.treeIntroSeconds);
+    tuneTreePerformance(performance.now() - start);
+    tree.nextPaint = Math.max(tree.nextPaint + 1 / tree.fps, tree.time);
   }
 
-  if (tree.idleFrame === -1) updateTreePiles();
-  const idleFrame = Math.floor(treeTime * config.treeIdleFps);
-  if (idleFrame !== tree.idleFrame) {
-    tree.idleFrame = idleFrame;
-    const ctx = composite.ctx;
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(body.image, 0, 0, w, h);
-    for (let i = 0; i < lights.length; i++) {
-      const light = lights[i];
-      const cycle = treeTime * 0.24 + i * 1.71;
-      const color = Math.floor(cycle) % ornamentSprites.length;
-      const mix = cycle % 1;
-      const brightness = 0.66 + 0.34 * Math.sin(treeTime * (1.4 + i % 5 * 0.16) + i * 2.4);
-      ctx.globalAlpha = (1 - mix) * brightness;
-      drawSprite(ctx, ornamentSprites[color], light.x, light.y);
-      ctx.globalAlpha = mix * brightness;
-      drawSprite(ctx, ornamentSprites[(color + 1) % ornamentSprites.length], light.x, light.y);
-    }
-    ctx.globalAlpha = 0.18;
-    for (let i = 0; i < 6; i++) {
-      const glyph = glyphs[(idleFrame + i * 47) % glyphs.length];
-      drawSprite(ctx, glyph.sprite, glyph.x, glyph.y);
-    }
-    ctx.globalAlpha = 1;
+  context.save();
+  context.clip(tree.mask.path, 'evenodd');
+  const { layer, bounds, top, x } = tree;
+  const start = Math.max(0, Math.floor((bounds.top - top) * layer.scale));
+  const pixels = layer.image.height - start;
+  context.drawImage(layer.image, 0, start, layer.image.width, pixels,
+    x, top + start / layer.scale, layer.w, pixels / layer.scale);
+  if (enabled) {
+    context.fillStyle = 'rgba(237, 247, 255, 0.87)';
+    for (const branch of treePiles) drawPile(branch);
   }
-  context.drawImage(composite.image, x, y, w, h);
-  if (phase < 1) {
-    const pulse = Math.sin((phase - 0.86) / 0.14 * Math.PI);
-    treeGlow(context, x + center, y + starY, size * 4, `rgba(255, 221, 131, ${pulse * 0.36})`);
-  }
+  context.restore();
 }

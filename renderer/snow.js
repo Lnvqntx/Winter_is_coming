@@ -72,7 +72,7 @@ function deposit(pile, x, radius) {
     const index = column + offset;
     if (index < 0 || index >= pile.count) continue;
     const center = Math.min(pile.right - 0.001, pile.left + (index + 0.5) * pileColumnWidth);
-    if (offset !== 0 && (!isExposed(pile, center) || (pile.spans && treeContains(center, pile.ground)))) continue;
+    if (offset !== 0 && !isExposed(pile, center)) continue;
     const weight = 1 - Math.abs(offset) / (spread + 1);
     const depth = config.pileDeposit * weight * radius / config.radius[1] / (spread + 1);
     pile.columns[index] = Math.min(maxHeight, pile.columns[index] + depth);
@@ -206,15 +206,8 @@ function drawPile(pile) {
   if (!pile.hasSnow) return;
   context.beginPath();
   if (pile.spans) {
-    const half = treeHalfWidth(pile.ground);
     for (const [left, right] of pile.spans) {
-      if (half > 0) {
-        const center = tree.x + tree.center;
-        if (left < center - half) drawSpan(pile, left, Math.min(right, center - half));
-        if (right > center + half) drawSpan(pile, Math.max(left, center + half), right);
-      } else {
-        drawSpan(pile, left, right);
-      }
+      drawSpan(pile, left, right);
     }
   } else {
     drawSpan(pile, pile.left, pile.right);
@@ -236,7 +229,6 @@ function draw(dt) {
   drawTree(dt);
   if (enabled) {
     context.fillStyle = 'rgba(237, 247, 255, 0.87)';
-    for (const pile of treePiles) drawPile(pile);
     context.fillStyle = '#f4faff';
     for (const flake of flakes) {
       context.globalAlpha = flake.opacity;
@@ -254,14 +246,14 @@ function snowAnimating() {
 }
 
 function scheduleFrame(redraw = false) {
-  if (frameId === null && surface && (redraw || tree || snowAnimating())) {
+  if (frameId === null && surface && (redraw || tree?.mask || snowAnimating())) {
     frameId = requestAnimationFrame(frame);
   }
 }
 
 function frame(now) {
   frameId = null;
-  const fps = snowAnimating() || treeAnimating() || !tree ? config.fps : config.treeIdleFps;
+  const fps = snowAnimating() || !tree?.mask ? config.fps : Math.min(config.fps, tree.fps);
   const interval = 1000 / Math.min(fps, 30);
   if (nextFrame === undefined || now >= nextFrame) {
     const dt = lastFrame === undefined ? interval / 1000 : Math.min(now - lastFrame, interval * 1.5) / 1000;
@@ -302,10 +294,14 @@ window.winter.onTreeEnabled((value) => {
   layoutTree();
   scheduleFrame(true);
 });
+window.winter.onDesktopWindows(setDesktopWindows);
+window.winter.onTreeRotation((value) => {
+  treeRotation = value;
+});
 window.winter.onTreeReplay(replayTree);
 window.winter.onClear(() => {
   flakes.length = 0;
-  for (const pile of [surface, ...windowsById.values(), ...treePiles]) {
+  for (const pile of [surface, ...windowsById.values(), ...(tree?.branches ?? [])]) {
     if (!pile) continue;
     pile.columns.fill(0);
     pile.hasSnow = false;
