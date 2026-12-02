@@ -1,0 +1,45 @@
+# Winter_is_coming
+
+Winter_is_coming puts falling snow over the primary display on macOS. The pointer pushes flakes aside and scatters the snow that collects above the Dock. Use the menu-bar snowflake to toggle, clear, or quit.
+
+## Install on an Intel Mac with macOS Monterey 12.7.6
+
+1. Download the **macOS installer** for [Node.js 20.20.2](https://nodejs.org/dist/v20.20.2/node-v20.20.2.pkg), which includes npm. Open the installer, then open a new Terminal window. Run `node -v` and `node -p process.arch`. Expect `v20.20.2` (or another `v20.x`) and `x64`.
+2. Download the source ZIP from the branch you want to run (GitHub **Code → Download ZIP**), then double-click it in Finder to extract it.
+3. In Terminal, type `cd ` with a trailing space, drag the extracted folder onto the Terminal window, and press Return. Run:
+
+   ```sh
+   npm install && npm start
+   ```
+
+Git, Xcode, Command Line Tools, and a compiler are unnecessary. The first install downloads Electron's prebuilt Intel binary. Its ZIP is about 118 MB, and npm may retain downloads in a cache alongside the installed runtime, so allow several hundred MB of free space. Once installed, subsequent starts use `npm start` and the overlay runs offline.
+
+Electron is pinned to **39.8.10**. Its versioned documentation lists macOS 12 as the minimum, and the release provides a Darwin x64 build. [Electron compatibility notes](https://github.com/electron/electron/blob/v39.8.10/docs/breaking-changes.md#removed-macos-11-support) · [Electron 39.8.10 release](https://github.com/electron/electron/releases/tag/v39.8.10)
+
+## Test Milestone 1 on Monterey
+
+1. Start the app. Look for a snowflake in the menu bar and drifting flakes across the primary display. The app should have no Dock icon.
+2. Click and drag in Finder or another app beneath falling flakes. The underlying app should receive your clicks and keep keyboard focus. Move the pointer through a group of flakes and watch them deflect.
+3. Leave the pointer away from the bottom for a minute or two. Look for shallow mounds along the top of a visible bottom Dock. Enable Dock auto-hide in **System Preferences → Dock & Menu Bar** and check that new snow lands at the bottom of the display. With a left or right Dock, the floor stays at the bottom and stops at the Dock's side. The overlay checks for work-area changes twice a second by default.
+4. Sweep the pointer over an accumulated mound. Look for a trough and flakes kicked back into the air.
+5. From the snowflake menu, choose **Toggle snow**. The picture should disappear and the animation and cursor polling should stop. Toggle it back on to resume. **Clear snow** immediately removes the current flakes and accumulation. Fresh flakes start falling again while enabled. **Quit** closes the overlay and removes its menu icon.
+6. Switch Spaces and try a full-screen app. Check that the overlay remains visible and click-through. For a performance check, compare Activity Monitor with snow enabled and disabled.
+
+## Configuration
+
+Edit `config.js`, then quit and restart the app.
+
+| Settings | What they control |
+| --- | --- |
+| `fps`, `cursorHz`, `displayCheckMs`, `maxPixelRatio` | Draw rate (capped at 30 FPS), pointer and display polling, and canvas resolution |
+| `flakeLimit`, `spawnPerSecond`, `radius`, `fallSpeed`, `opacity` | Particle count, spawn rate, and per-flake variation |
+| `windSpeed`, `windPeriodSeconds`, `flutterSpeed` | Slow wind changes and individual flake drift |
+| `pileColumnWidth`, `pileMaxHeight`, `pileDeposit`, `pileSpreadColumns`, `meltPerSecond` | Ground resolution, mound height, settling, and melting |
+| `cursorRadius`, `cursorPush`, `pileCarvePerSecond`, `scatterPerSecond`, `scatterSpeed` | Pointer interaction with flakes and mounds |
+
+## Troubleshooting
+
+- Screen Recording and Accessibility permissions are unnecessary. The app polls the cursor and reads the display work area through Electron.
+- If `npm` or `node` is missing, reopen Terminal after installing Node 20. Run the commands from the extracted folder containing `package.json`.
+- If installation runs out of space or the download is interrupted, free some disk space, then rerun `npm install` before starting.
+- If you need to stop the app from Terminal, press **Control-C** in the window where you ran `npm start`.

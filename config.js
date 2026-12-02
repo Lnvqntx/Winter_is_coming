@@ -1,0 +1,26 @@
+'use strict';
+
+module.exports = Object.freeze({
+  fps: 30,
+  cursorHz: 30,
+  displayCheckMs: 500,
+  maxPixelRatio: 1.5,
+  flakeLimit: 200,
+  spawnPerSecond: 19,
+  radius: [0.9, 3.1],
+  fallSpeed: [39, 105],
+  opacity: [0.32, 0.91],
+  windSpeed: 20,
+  windPeriodSeconds: 32,
+  flutterSpeed: 12,
+  pileColumnWidth: 5,
+  pileMaxHeight: 55,
+  pileDeposit: 3.6,
+  pileSpreadColumns: 3,
+  meltPerSecond: 0.075,
+  cursorRadius: 62,
+  cursorPush: 440,
+  pileCarvePerSecond: 80,
+  scatterPerSecond: 24,
+  scatterSpeed: 140,
+});
