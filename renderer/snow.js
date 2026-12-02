@@ -4,6 +4,8 @@ const canvas = document.querySelector('canvas');
 const context = canvas.getContext('2d');
 const flakes = [];
 let config;
+let quality;
+let paused = false;
 let surface;
 let cursor;
 let enabled = false;
@@ -21,10 +23,22 @@ function randomBetween([min, max]) {
   return min + Math.random() * (max - min);
 }
 
+function canvasScale() {
+  return Math.min(surface?.scale ?? window.devicePixelRatio, config.maxPixelRatio);
+}
+
+function flakeLimit() {
+  return quality?.flakes ?? config.flakeLimit;
+}
+
+function spawnRate() {
+  return quality?.spawnRate ?? config.spawnPerSecond;
+}
+
 function resizeCanvas() {
   width = canvas.clientWidth;
   height = canvas.clientHeight;
-  const scale = Math.min(window.devicePixelRatio, config.maxPixelRatio);
+  const scale = canvasScale();
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   context.setTransform(scale, 0, 0, scale, 0, 0);
@@ -42,6 +56,7 @@ function setSurface(next) {
     }
   }
   surface = { ...next, count, columns, hasSnow: columns.some((depth) => depth > 0) };
+  if (previous?.scale !== next.scale) resizeCanvas();
   if (windowEntries) setWindows(windowEntries);
   layoutTree();
   layoutLights();
@@ -49,7 +64,7 @@ function setSurface(next) {
 }
 
 function addFlake(x, y, vx = 0, vy = 0) {
-  if (flakes.length >= config.flakeLimit) return;
+  if (flakes.length >= flakeLimit()) return;
   flakes.push({
     x, y, vx, vy,
     radius: randomBetween(config.radius),
@@ -172,10 +187,10 @@ function updateFlakes(dt) {
     }
   }
 
-  const reserve = windowPiles.length ? Math.min(config.windowReleaseLimit, Math.floor(config.flakeLimit / 10)) : 0;
-  spawnBudget += config.spawnPerSecond * dt;
+  const reserve = windowPiles.length ? Math.min(config.windowReleaseLimit, Math.floor(flakeLimit() / 10)) : 0;
+  spawnBudget += spawnRate() * dt;
   while (spawnBudget >= 1) {
-    if (flakes.length < config.flakeLimit - reserve) {
+    if (flakes.length < flakeLimit() - reserve) {
       addFlake(Math.random() * width, -config.radius[1]);
     }
     spawnBudget--;
@@ -243,20 +258,21 @@ function draw(dt) {
 }
 
 function snowAnimating() {
-  return enabled && (config.spawnPerSecond > 0 || flakes.length || surface.hasSnow ||
+  return enabled && (spawnRate() > 0 || flakes.length || surface.hasSnow ||
     windowPiles.some((pile) => pile.hasSnow) || treePiles.some((pile) => pile.hasSnow));
 }
 
 function scheduleFrame(redraw = false) {
-  if (frameId === null && surface && (redraw || tree?.mask || lights?.mask || snowAnimating())) {
+  if (!paused && frameId === null && surface && (redraw || tree?.mask || lightsAnimating() || snowAnimating())) {
     frameId = requestAnimationFrame(frame);
   }
 }
 
 function frame(now) {
   frameId = null;
-  const decorationFps = Math.max(tree?.mask ? tree.fps : 0, lights?.mask ? config.lightsFps : 0);
-  const fps = snowAnimating() || !decorationFps ? config.fps : Math.min(config.fps, decorationFps);
+  const cap = quality?.fps ?? config.fps;
+  const decorationFps = Math.max(tree?.mask ? effectiveTreeFps() : 0, lightsAnimating() ? config.lightsFps : 0);
+  const fps = snowAnimating() || !decorationFps ? cap : Math.min(cap, decorationFps);
   const interval = 1000 / Math.min(fps, 30);
   if (nextFrame === undefined || now >= nextFrame) {
     const dt = lastFrame === undefined ? interval / 1000 : Math.min(now - lastFrame, interval * 1.5) / 1000;
@@ -278,6 +294,28 @@ function frame(now) {
   }
 }
 
+window.winter.onQuality((value) => {
+  const previous = quality;
+  quality = value;
+  if (flakes.length > flakeLimit()) flakes.length = flakeLimit();
+  if (lights && (previous?.fairy !== value.fairy || previous?.staticLights !== value.staticLights)) {
+    layoutLights();
+  }
+  scheduleFrame(true);
+});
+window.winter.onPaused((value) => {
+  paused = value;
+  if (paused) {
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    frameId = null;
+    lastFrame = undefined;
+    nextFrame = undefined;
+    cursor = null;
+    context.clearRect(0, 0, width, height);
+  } else {
+    scheduleFrame(true);
+  }
+});
 window.winter.onConfig((value) => {
   config = value;
   resizeCanvas();

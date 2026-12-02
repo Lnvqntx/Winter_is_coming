@@ -4,6 +4,8 @@ const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, ipcMain, nativeImage, powerMonitor, screen, Tray } = require('electron');
 const config = require('./config');
+const { qualityFor, watchPower } = require('./power');
+const { loadSettings, saveSettings, setLogin } = require('./settings');
 
 let overlay;
 let tray;
@@ -17,15 +19,40 @@ let lastDesktopSnapshot;
 let desktopWindows = null;
 let treeBounds;
 let windowPollRate;
-let treeRotation = config.treeRotationEnabled;
-let windowSnowEnabled = config.windowSnowEnabled;
 let geometry;
-let snowEnabled = true;
-let treeEnabled = config.treeEnabled;
-let lightsEnabled = config.lightsEnabled;
-const lightModes = ['Auto', 'Twinkle', 'Chase', 'Sparkle', 'Wave'];
-let lightMode = lightModes.some((mode) => mode.toLowerCase() === config.lightMode) ? config.lightMode : 'auto';
 let rendererReady = false;
+let running = false;
+let quitting = false;
+let manualPause = false;
+let recoveryTimer;
+let recoveryDelay = config.overlayRecoveryMs;
+let stableTimer;
+let stopPowerWatch;
+let powerState = { onBattery: false, percent: null, lowPower: false, paused: false };
+let quality;
+let settings;
+let settingsFile;
+const sentState = new Map();
+const lightModes = ['Auto', 'Twinkle', 'Chase', 'Sparkle', 'Wave'];
+const powerModes = ['Auto', 'Full', 'Saver'];
+const choices = {
+  lightMode: lightModes.map((label) => label.toLowerCase()),
+  powerMode: powerModes.map((label) => label.toLowerCase()),
+};
+const defaults = {
+  snow: true,
+  windowSnow: config.windowSnowEnabled,
+  tree: config.treeEnabled,
+  rotation: config.treeRotationEnabled,
+  lights: config.lightsEnabled,
+  lightMode: choices.lightMode.includes(config.lightMode) ? config.lightMode : 'auto',
+  powerMode: choices.powerMode.includes(config.powerMode) ? config.powerMode : 'auto',
+  launchAtLogin: config.launchAtLogin,
+};
+
+function treeVisible() {
+  return Boolean(settings?.tree && !quality?.hideTree);
+}
 
 function send(channel, value) {
   if (rendererReady && overlay && !overlay.isDestroyed()) {
@@ -38,24 +65,27 @@ function equalBounds(a, b) {
 }
 
 function updateDisplay() {
-  const { bounds, workArea } = screen.getPrimaryDisplay();
+  const { bounds, workArea, scaleFactor, id } = screen.getPrimaryDisplay();
   const next = {
+    scale: scaleFactor,
     top: Math.max(0, workArea.y - bounds.y),
     left: Math.max(0, workArea.x - bounds.x),
     right: Math.min(bounds.width, workArea.x + workArea.width - bounds.x),
     ground: Math.min(bounds.height, workArea.y + workArea.height - bounds.y),
   };
 
-  if (!equalBounds(geometry?.bounds, bounds)) {
+  const changedDisplay = !equalBounds(geometry?.bounds, bounds) || geometry.id !== id;
+  if (changedDisplay) {
     overlay.setBounds(bounds);
     windowGeneration++;
     publishWindowSnapshot(null);
   }
-  if (!geometry || !equalBounds(geometry.bounds, bounds) ||
+  if (changedDisplay || next.scale !== geometry.scale ||
       next.top !== geometry.top || next.left !== geometry.left ||
       next.right !== geometry.right || next.ground !== geometry.ground) {
-    geometry = { bounds, ...next };
+    geometry = { bounds, id, ...next };
     send('snow:surface', next);
+    if (changedDisplay && windowPollRate !== undefined) pollWindows();
   }
 }
 
@@ -95,7 +125,7 @@ function readWindows(stdout) {
 
 function publishWindowSnapshot(windows) {
   desktopWindows = windows;
-  const snowWindows = snowEnabled && windowSnowEnabled && windows
+  const snowWindows = settings.snow && settings.windowSnow && windows
     ? windows.filter(({ w, h }) => w >= config.windowMinWidth && h >= config.windowMinHeight)
     : null;
   publishWindows(snowWindows);
@@ -105,7 +135,7 @@ function publishWindowSnapshot(windows) {
   // while a zoomed window ordinarily covers only the work area.
   const fullScreen = Boolean(windows?.some(({ x, y, w, h }) =>
     x <= 2 && y <= 2 && x + w >= bounds.width - 2 && y + h >= bounds.height - 2));
-  const desktop = (treeEnabled || lightsEnabled) && windows ? { windows, fullScreen } : null;
+  const desktop = (treeVisible() || settings.lights) && windows ? { windows, fullScreen } : null;
   const snapshot = JSON.stringify(desktop);
   if (snapshot !== lastDesktopSnapshot) {
     lastDesktopSnapshot = snapshot;
@@ -114,9 +144,9 @@ function publishWindowSnapshot(windows) {
 }
 
 function adjustWindowPollRate() {
-  const needed = rendererReady && process.platform === 'darwin' &&
-    (treeEnabled || lightsEnabled || (snowEnabled && windowSnowEnabled));
-  const overlap = treeEnabled && treeBounds && desktopWindows?.some(({ x, y, w, h }) =>
+  const needed = running && process.platform === 'darwin' &&
+    (treeVisible() || settings.lights || (settings.snow && settings.windowSnow));
+  const overlap = needed && treeVisible() && treeBounds && desktopWindows?.some(({ x, y, w, h }) =>
     x < treeBounds.right && x + w > treeBounds.left &&
     y < treeBounds.bottom && y + h > treeBounds.top);
   const rate = needed ? (overlap ? config.treeWindowPollMs : config.windowPollMs) : undefined;
@@ -127,7 +157,7 @@ function adjustWindowPollRate() {
 }
 
 function pollWindows() {
-  if (windowProcess) return;
+  if (!running || windowProcess) return;
   const generation = windowGeneration;
   windowProcess = execFile('/usr/bin/osascript', [
     '-l', 'JavaScript', path.join(__dirname, 'window-list.jxa.js'),
@@ -135,7 +165,7 @@ function pollWindows() {
     windowProcess = undefined;
     if (generation !== windowGeneration) return;
     let windows = null;
-    if (!error && stdout.trim()) {
+    if (!error && stdout?.trim()) {
       try {
         windows = readWindows(stdout);
       } catch {
@@ -147,31 +177,78 @@ function pollWindows() {
   });
 }
 
-function updateWindowPolling() {
-  windowGeneration++;
-  adjustWindowPollRate();
-  publishWindowSnapshot(windowPollRate === undefined ? null : desktopWindows);
-  if (windowPollRate !== undefined) pollWindows();
-}
-
-function updateDisplayPolling() {
-  clearInterval(displayTimer);
-  updateDisplay();
-  if (snowEnabled || treeEnabled || lightsEnabled) {
-    displayTimer = setInterval(updateDisplay, config.displayCheckMs);
-  }
-}
-
-function setSnowEnabled(enabled) {
-  snowEnabled = enabled;
+function stopRendering() {
+  running = false;
   clearInterval(cursorTimer);
-  updateDisplayPolling();
-  send('snow:enabled', enabled);
-  if (enabled) {
+  cursorTimer = undefined;
+  clearInterval(displayTimer);
+  displayTimer = undefined;
+  adjustWindowPollRate();
+  windowGeneration++;
+  windowProcess?.kill('SIGKILL');
+  desktopWindows = null;
+  lastDesktopSnapshot = undefined;
+}
+
+function syncState(channel, value) {
+  const serialized = JSON.stringify(value);
+  if (sentState.get(channel) === serialized) return;
+  sentState.set(channel, serialized);
+  send(channel, value);
+}
+
+function applyRuntime() {
+  quality = qualityFor(settings.powerMode, powerState, config);
+  if (!rendererReady) return;
+  const active = !manualPause && !powerState.paused && (settings.snow || treeVisible() || settings.lights);
+  if (!active && running) {
+    stopRendering();
+    overlay.hide();
+    send('desktop:windows', null);
+  }
+  syncState('runtime:quality', quality);
+  syncState('snow:enabled', settings.snow);
+  syncState('tree:enabled', treeVisible());
+  syncState('tree:rotation', settings.rotation && quality.rotateTree);
+  syncState('lights:enabled', settings.lights);
+  syncState('lights:mode', settings.lightMode);
+  syncState('runtime:paused', !active);
+  if (!active) return;
+
+  const starting = !running;
+  running = true;
+  updateDisplay();
+  if (settings.snow && !cursorTimer) {
     pollCursor();
     cursorTimer = setInterval(pollCursor, 1000 / config.cursorHz);
+  } else if (!settings.snow && cursorTimer) {
+    clearInterval(cursorTimer);
+    cursorTimer = undefined;
   }
-  updateWindowPolling();
+  if (!displayTimer) displayTimer = setInterval(updateDisplay, config.displayCheckMs);
+  adjustWindowPollRate();
+  publishWindowSnapshot(desktopWindows);
+  if (starting) {
+    if (windowPollRate !== undefined) pollWindows();
+    overlay.showInactive();
+  }
+}
+
+function changeSetting(key, value) {
+  const previous = settings[key];
+  try {
+    if (key === 'launchAtLogin') setLogin(app, value);
+    saveSettings(settingsFile, { ...settings, [key]: value });
+  } catch (error) {
+    if (key === 'launchAtLogin') {
+      try { setLogin(app, previous); } catch { /* Keep the last saved preference. */ }
+    }
+    console.warn('Winter could not save the preference:', error.message);
+    return previous;
+  }
+  settings[key] = value;
+  applyRuntime();
+  return value;
 }
 
 function createTray() {
@@ -180,65 +257,58 @@ function createTray() {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('Winter_is_coming');
-  const menu = Menu.buildFromTemplate([
-    { label: 'Toggle snow', type: 'checkbox', checked: snowEnabled, click: (item) => setSnowEnabled(item.checked) },
-    {
-      label: 'Snow on windows', type: 'checkbox', checked: windowSnowEnabled,
-      click: (item) => {
-        windowSnowEnabled = item.checked;
-        updateWindowPolling();
-      },
+  const checkbox = (label, key) => ({
+    label, type: 'checkbox', checked: settings[key],
+    click: (item) => { item.checked = changeSetting(key, item.checked); },
+  });
+  const radio = (items, key) => items.map((label) => ({
+    label, type: 'radio', checked: settings[key] === label.toLowerCase(),
+    click: () => {
+      const actual = changeSetting(key, label.toLowerCase());
+      if (actual !== label.toLowerCase()) createTrayMenu();
     },
-    {
-      label: 'Show tree', type: 'checkbox', checked: treeEnabled,
-      click: (item) => {
-        treeEnabled = item.checked;
-        menu.getMenuItemById('replay-intro').enabled = treeEnabled || lightsEnabled;
-        updateDisplayPolling();
-        send('tree:enabled', treeEnabled);
-        updateWindowPolling();
-      },
-    },
-    {
-      id: 'replay-intro', label: 'Replay intro', enabled: treeEnabled || lightsEnabled,
-      click: () => send('decorations:replay'),
-    },
-    {
-      label: 'Tree rotation', type: 'checkbox', checked: treeRotation,
-      click: (item) => {
-        treeRotation = item.checked;
-        send('tree:rotation', treeRotation);
-      },
-    },
-    {
-      label: 'Show lights', type: 'checkbox', checked: lightsEnabled,
-      click: (item) => {
-        lightsEnabled = item.checked;
-        menu.getMenuItemById('replay-intro').enabled = treeEnabled || lightsEnabled;
-        updateDisplayPolling();
-        send('lights:enabled', lightsEnabled);
-        updateWindowPolling();
-      },
-    },
-    {
-      label: 'Light mode',
-      submenu: lightModes.map((label) => ({
-        label, type: 'radio', checked: label.toLowerCase() === lightMode,
-        click: () => {
-          lightMode = label.toLowerCase();
-          send('lights:mode', lightMode);
+  }));
+  function createTrayMenu() {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Snow', submenu: [checkbox('Show snow', 'snow'), checkbox('Snow on windows', 'windowSnow')] },
+      { label: 'Tree', submenu: [checkbox('Show tree', 'tree'), checkbox('Tree rotation', 'rotation')] },
+      { label: 'Lights', submenu: [
+        checkbox('Show lights', 'lights'), { label: 'Light mode', submenu: radio(lightModes, 'lightMode') },
+      ] },
+      { label: 'Power mode', submenu: radio(powerModes, 'powerMode') },
+      checkbox('Launch at login', 'launchAtLogin'),
+      { type: 'separator' },
+      { label: 'Replay intro', click: () => send('decorations:replay') },
+      { label: 'Clear snow', click: () => send('snow:clear') },
+      {
+        label: 'Pause all', type: 'checkbox', checked: manualPause,
+        click: (item) => {
+          manualPause = item.checked;
+          applyRuntime();
         },
-      })),
-    },
-    { label: 'Clear snow', click: () => send('snow:clear') },
-    { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() },
-  ]);
-  tray.setContextMenu(menu);
+      },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+  }
+  createTrayMenu();
 }
 
-app.whenReady().then(() => {
-  app.dock?.hide();
+function recoverOverlay(window) {
+  if (quitting || window !== overlay || recoveryTimer) return;
+  rendererReady = false;
+  stopRendering();
+  clearTimeout(stableTimer);
+  overlay = undefined;
+  if (!window.isDestroyed()) window.destroy();
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = undefined;
+    if (!quitting) createOverlay();
+  }, recoveryDelay);
+  recoveryDelay = Math.min(config.overlayRecoveryMaxMs, recoveryDelay * 2);
+}
+
+function createOverlay() {
   overlay = new BrowserWindow({
     ...screen.getPrimaryDisplay().bounds,
     show: false,
@@ -265,54 +335,77 @@ app.whenReady().then(() => {
   overlay.setIgnoreMouseEvents(true, { forward: true });
   // AppKit can constrain the initial window position to the work area.
   overlay.setPosition(screen.getPrimaryDisplay().bounds.x, screen.getPrimaryDisplay().bounds.y);
-  overlay.webContents.on('did-finish-load', () => {
+  const window = overlay;
+  window.webContents.on('render-process-gone', () => recoverOverlay(window));
+  window.on('closed', () => recoverOverlay(window));
+  window.webContents.on('did-finish-load', () => {
+    if (overlay !== window) return;
     rendererReady = true;
     geometry = undefined;
     lastWindowSnapshot = undefined;
     lastDesktopSnapshot = undefined;
     treeBounds = undefined;
+    sentState.clear();
     send('snow:config', config);
-    setSnowEnabled(snowEnabled);
-    send('tree:rotation', treeRotation);
-    send('tree:enabled', treeEnabled);
-    send('lights:mode', lightMode);
-    send('lights:enabled', lightsEnabled);
-    overlay.showInactive();
+    updateDisplay();
+    applyRuntime();
+    clearTimeout(stableTimer);
+    stableTimer = setTimeout(() => { recoveryDelay = config.overlayRecoveryMs; }, config.overlayRecoveryMaxMs);
   });
+  window.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch(() => recoverOverlay(window));
+}
 
-  for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) {
-    screen.on(event, () => {
-      if (rendererReady) updateDisplay();
-    });
-  }
-  powerMonitor.on('resume', () => {
-    if (rendererReady && (snowEnabled || treeEnabled || lightsEnabled)) {
-      updateDisplay();
-      if (snowEnabled) pollCursor();
-      updateWindowPolling();
+if (app.requestSingleInstanceLock()) {
+  app.whenReady().then(() => {
+    app.dock?.hide();
+    settingsFile = path.join(app.getPath('userData'), 'settings.json');
+    settings = loadSettings(settingsFile, defaults, choices);
+    if (settings.launchAtLogin) {
+      try { setLogin(app, true); } catch (error) {
+        console.warn('Winter could not restore Launch at login:', error.message);
+      }
     }
-  });
+    stopPowerWatch = watchPower(powerMonitor, config, (state) => {
+      const changed = JSON.stringify(state) !== JSON.stringify(powerState);
+      powerState = { ...state };
+      if (changed) applyRuntime();
+    });
 
-  ipcMain.on('tree:bounds', (event, bounds) => {
-    if (event.sender !== overlay.webContents) return;
-    if (bounds !== null && (!bounds ||
-        ![bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite))) return;
-    treeBounds = bounds;
-    adjustWindowPollRate();
-  });
+    for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) {
+      screen.on(event, () => {
+        if (rendererReady) updateDisplay();
+      });
+    }
+    ipcMain.on('tree:bounds', (event, bounds) => {
+      if (event.sender !== overlay?.webContents) return;
+      if (bounds !== null && (!bounds ||
+          ![bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite))) return;
+      treeBounds = bounds;
+      adjustWindowPollRate();
+    });
+    app.on('child-process-gone', (_event, details) => {
+      if (overlay && details.type === 'GPU' && details.reason !== 'clean-exit') {
+        recoverOverlay(overlay);
+      }
+    });
 
-  createTray();
-  return overlay.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-}).catch((error) => {
-  console.error(error);
+    createTray();
+    createOverlay();
+  }).catch((error) => {
+    console.error(error);
+    app.quit();
+  });
+} else {
   app.quit();
-});
+}
 
 app.on('before-quit', () => {
+  quitting = true;
   rendererReady = false;
-  clearInterval(cursorTimer);
-  clearInterval(displayTimer);
-  updateWindowPolling();
-  windowProcess?.kill('SIGKILL');
+  clearTimeout(recoveryTimer);
+  clearTimeout(stableTimer);
+  stopPowerWatch?.();
+  stopRendering();
 });
-app.on('window-all-closed', () => app.quit());
+// The tray stays alive while the overlay is being recreated.
+app.on('window-all-closed', () => {});

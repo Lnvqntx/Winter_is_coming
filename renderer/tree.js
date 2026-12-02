@@ -83,6 +83,9 @@ function buildTreeModel(atlas) {
 
 function layoutTree() {
   const previous = tree;
+  if (previous) {
+    for (const layer of [previous.layer, previous.glow, previous.atlas]) layer.image.width = 0;
+  }
   tree = undefined;
   treePiles = [];
   if (treeEnabled && surface && width && height) {
@@ -94,7 +97,7 @@ function layoutTree() {
     if (h >= 60) {
       const w = Math.ceil(h * config.treeWidthRatio);
       const x = left + Math.max(0, Math.min(config.treeX, space - w));
-      const scale = Math.min(window.devicePixelRatio, config.maxPixelRatio);
+      const scale = canvasScale();
       const layer = treeCanvas(w, bottom - top, scale);
       const atlas = buildTreeAtlas(h * config.treeGlyphSize, scale);
       const model = previous?.model ?? buildTreeModel(atlas);
@@ -256,7 +259,7 @@ function renderTreeLayer(phase) {
   const fade = Math.max(0, Math.min(1, (phase - 0.79) / 0.21));
   const points = model.projected;
   points.length = 0;
-  for (let i = 0; i < Math.min(tree.glyphCount - model.trunk.length, model.foliage.length); i++) {
+  for (let i = 0; i < Math.min(Math.min(tree.glyphCount, quality?.treeGlyphs ?? tree.glyphCount) - model.trunk.length, model.foliage.length); i++) {
     const point = model.foliage[i];
     if (projectTreePoint(point, cosine, sine, phase)) points.push(point);
   }
@@ -293,6 +296,10 @@ function tuneTreePerformance(cost) {
   tree.samples = 0;
 }
 
+function effectiveTreeFps() {
+  return Math.min(tree.fps, quality?.treeFps ?? tree.fps);
+}
+
 function drawTree(dt) {
   if (!tree?.mask) return;
   const intro = treeAnimating();
@@ -301,12 +308,15 @@ function drawTree(dt) {
   if (!tree.mask) return;
   if (treeRotation && !intro) tree.angle = (tree.angle + dt * turn / config.treeRotationSeconds) % turn;
 
-  const treeSetsCadence = !snowAnimating() && (!lights?.mask || tree.fps >= config.lightsFps);
+  const fps = effectiveTreeFps();
+  const treeSetsCadence = !snowAnimating() && (!lightsAnimating() || fps >= config.lightsFps);
   if (treeSetsCadence || tree.time + 0.0001 >= tree.nextPaint) {
     const start = performance.now();
     renderTreeLayer(tree.time / config.treeIntroSeconds);
-    tuneTreePerformance(performance.now() - start);
-    tree.nextPaint = Math.max(tree.nextPaint + 1 / tree.fps, tree.time);
+    if (!quality || (quality.treeGlyphs === config.treeGlyphCount && quality.treeFps === config.treeFps)) {
+      tuneTreePerformance(performance.now() - start);
+    }
+    tree.nextPaint = Math.max(tree.nextPaint + 1 / fps, tree.time);
   }
 
   context.save();
